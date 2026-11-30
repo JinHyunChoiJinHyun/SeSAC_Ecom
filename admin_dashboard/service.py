@@ -37,6 +37,8 @@ AGENT_TITLES = {
 INTENT_TITLES = {"chitchat": "일반 대화", "analysis": "분석", "decision": "결정 반영", "workflow": "업무 흐름"}
 WORKFLOW_EVENT = re.compile(r"^\[워크플로\] \S+ run=\S+ (\w+) (\{.*\})\s*$")
 INTENT_LINE = re.compile(r"^intent\s*=\s*(\w+)\s*/\s*reason\s*=\s*(.*)$")
+# LLM 판단 없이 총괄 에이전트가 규칙(버튼·재표시·단계 명령 등)으로 바로 처리한 턴
+HANDLED_LINE = re.compile(r"^handled\s*=\s*rule\s*/\s*reason\s*=\s*(.*)$")
 # 분석 요청: 총괄 에이전트가 고른 전문 에이전트와 그 실행 표시
 ROUTE_LINE = re.compile(r"^route\s*=\s*(\w+)\s*/\s*(.*)$")
 AGENT_RUN_LINE = re.compile(r"^\[[^\]]+ Agent\] (\w+) 실행")
@@ -172,6 +174,9 @@ def parse_logs(paths: list[Path], max_bytes: int = 4_000_000) -> tuple[list[dict
             if intent:
                 name, reason = intent.groups()
                 run["decisions"].append(f"판단: {INTENT_TITLES.get(name, name)}\n이유: {reason.strip() or '기록 없음'}")
+            elif HANDLED_LINE.match(message):
+                handled = HANDLED_LINE.match(message).group(1).strip()
+                run["decisions"].append(f"판단: 규칙 처리\n이유: {handled or '기록 없음'}")
             elif message.startswith("reason ="):
                 run["decisions"].append(message.split("=", 1)[1].strip())
             # 분석 요청: 총괄 에이전트가 고른 전문 에이전트와 실제 실행 표시

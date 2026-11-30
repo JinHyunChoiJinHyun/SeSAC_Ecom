@@ -22,7 +22,7 @@ Orchestrator Tool (멘토 조언 5개 기능)
 
 from agent_system.agents import content_generation_agent as content_agent
 import re
-from threading import Lock
+from threading import Lock, local
 
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -48,11 +48,44 @@ def pop_turn_result(turn_id: str):
         return TURN_RESULTS.pop(turn_id, None)
 
 
+# 관리자 대시보드 실행 기록용: 이번 턴에 LLM 판단(intent) 줄을 남겼는지 스레드별로 기억합니다.
+_TURN_LOG = local()
+RULE_TURN_TITLES = {"workflow": "워크플로 단계 진행", "approval_request": "승인 요청", "report": "보고서 작성"}
+
+
+def _agent_ran(*names: str) -> None:
+    """규칙 처리 경로에서 특화 Agent 기능을 직접 호출할 때 실행 기록을 남깁니다(관리자 대시보드 실행 흐름)."""
+    for name in names:
+        print(f"[Orchestrator Agent] {name} 실행")
+
+
+def _rule_reason(result: dict) -> str:
+    """LLM 판단 없이 끝난 턴의 처리 이유: 적힌 이유 → 답변 첫 줄 → 턴 종류 순으로 고릅니다."""
+    reason = result.get("conversation_reason")
+    if isinstance(reason, str) and reason.strip():
+        return reason.strip()
+    reply = result.get("reply")
+    if isinstance(reply, str):
+        first = next((line.strip() for line in reply.splitlines() if line.strip()), "")
+        if first:
+            return first[:80]
+    return RULE_TURN_TITLES.get(str(result.get("turn_type") or ""), "기록 없음")
+
+
 # =========================================================
 # Orchestrator Node
 # =========================================================
 
 def orchestrator_node(state) -> dict:
+    """한 턴 처리. LLM 판단 없이 규칙으로 바로 끝난 턴도 처리 이유를 로그에 남깁니다(관리자 대시보드)."""
+    _TURN_LOG.intent_logged = False
+    result = _orchestrator_turn(state)
+    if not getattr(_TURN_LOG, "intent_logged", False) and isinstance(result, dict):
+        print(f"handled = rule / reason = {_rule_reason(result)}")
+    return result
+
+
+def _orchestrator_turn(state) -> dict:
 
     # CART_SIGNAL_PROGRESS_V1
     from agent_system.orchestrator.tools.progress_status import emit_progress
@@ -182,6 +215,7 @@ def orchestrator_node(state) -> dict:
     if copy41.is_request(question) and ((run.get('campaign_target_r39') or {}).get('policy') == 'r40_v1' or str(question).startswith(copy41.PREFIX) or '고객군별' in str(question) or '세그먼트별' in str(question)):
         extra41 = {}
         try:
+            _agent_ran("content_generation")
             package41 = content_agent.handle_segment_copy(question, run, campaign, pending)
             extra41['workflow_run'] = dict(run, segment_copy_r41=package41)
             notice41 = copy41.render(package41)
@@ -363,12 +397,14 @@ def orchestrator_node(state) -> dict:
                 new_run = deepcopy(run)
                 new_run['page_preview'] = preview
                 if regenerate:
+                    _agent_ran("content_generation")
                     new_run['page_preview'] = content_agent.regenerate_preview(preview, run['run_id'], run.get('copy_package') or {}, campaign)
                     notice_prefix = '페이지 틀을 새 스타일로 다시 만들었습니다.'
                 elif undo:
                     new_run['page_preview'] = content_agent.undo_preview(preview)
                     notice_prefix = '직전 페이지 틀 수정만 되돌렸습니다.'
                 elif edit:
+                    _agent_ran("content_generation")
                     new_run['page_preview'] = content_agent.revise_preview(preview, run['run_id'], run.get('copy_package') or {}, campaign, edit)
                     notice_prefix = '요청한 페이지 구성 변경을 반영했습니다.'
                 else:
@@ -412,6 +448,7 @@ def orchestrator_node(state) -> dict:
         else:
             try:
                 summary = run.get('campaign_summary') or {}
+                _agent_ran("content_generation", "validation")
                 clean = validate_candidates(generate_candidates(summary, campaign), summary, campaign)
                 wf = get_workflow('trend_planning')
                 step16 = next(i for i, (_, item) in enumerate(wf.steps()) if item.no == 16)
@@ -593,6 +630,7 @@ def orchestrator_node(state) -> dict:
                 from agent_system.agents.validation_agent import validate_candidates
                 from agent_system.orchestrator.tools.campaign_copy import render_options
                 summary = run.get('campaign_summary') or {}
+                _agent_ran("content_generation", "validation")
                 clean = validate_candidates(generate_candidates(summary, campaign), summary, campaign)
                 new_run = deepcopy(run)
                 new_run['copy_package'] = clean
@@ -630,6 +668,7 @@ def orchestrator_node(state) -> dict:
                             'route':'', 'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
                 try:
                     summary = run.get('campaign_summary') or {}
+                    _agent_ran("content_generation", "validation")
                     previous = generate_candidates(summary, campaign)
                     for step in (package.get('revision_steps') or [])[:-1]:
                         previous = replay_copy_step(previous, step)
@@ -668,6 +707,7 @@ def orchestrator_node(state) -> dict:
                 summary = run.get('campaign_summary') or {}
                 revision = int(package.get('revision') or 0)
                 from agent_system.agents.content_generation_agent import generate_candidates
+                _agent_ran("content_generation", "validation")
                 original = package if revision else generate_candidates(summary, campaign)
                 revised = regenerate_copy(original, feedback, revision)
                 checked = validate_candidates(revised, summary, campaign)
@@ -696,6 +736,7 @@ def orchestrator_node(state) -> dict:
         from agent_system.agents.validation_agent import review_campaign_copy
         try:
             summary = run.get('campaign_summary') or {}
+            _agent_ran("validation")
             verified = validate_candidates({**package, 'status': 'draft'}, summary, campaign)
             review_campaign_copy(package, summary, campaign)
             if package.get('status') != 'verified' or verified != package:
@@ -704,6 +745,7 @@ def orchestrator_node(state) -> dict:
             from agent_system.agents.content_generation_agent import create_initial_preview
             from agent_system.orchestrator.tools.campaign_page import preview_message
             new_run = deepcopy(run)
+            _agent_ran("content_generation")
             generated = create_initial_preview(run['run_id'], choice, package, campaign)
             new_run.update(status='waiting_input', waiting_key='page',
                            copy_review_phase='', page_preview=generated, report_draft={})
@@ -749,6 +791,7 @@ def orchestrator_node(state) -> dict:
             return {**common, 'turn_type':'chitchat', 'reply':notice, 'standalone_question':'', 'route':'',
                     'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
         emit_progress("📄 Word 보고서 초안 작성 중...")
+        _agent_ran("reporting")
         made = report.handle_report_request(report_kind, [] if was_reset else state.get("analysis_log"),
                                             campaign, run)
         report_result = {"turn_type": "report", "final_answer": made["reply"],
@@ -803,6 +846,7 @@ def orchestrator_node(state) -> dict:
         intent_name = "analysis"
 
     print(f"intent = {intent_name} / reason = {reason}")
+    _TURN_LOG.intent_logged = True
 
     base = {**common, "conversation_reason": reason, "is_followup": False, "route": "", "route_reason": ""}
 
