@@ -201,9 +201,9 @@ def build_server(settings: Settings, host="127.0.0.1", port=8000, username="", p
                 return self.send_data((STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path.startswith("/assets/"):
                 name = path.removeprefix("/assets/")
-                if name not in {"app.js", "styles.css", "favicon.svg"}:
+                if name not in {"app.js", "styles.css", "favicon.svg", "logo.png"}:
                     return self.error(404, "파일을 찾지 못했습니다.")
-                mime = {"app.js": "application/javascript; charset=utf-8", "styles.css": "text/css; charset=utf-8", "favicon.svg": "image/svg+xml"}[name]
+                mime = {"app.js": "application/javascript; charset=utf-8", "styles.css": "text/css; charset=utf-8", "favicon.svg": "image/svg+xml", "logo.png": "image/png"}[name]
                 return self.send_data((STATIC / name).read_bytes(), mime)
             # 목록 조회와 CSV 내보내기는 같은 검색·상태·날짜 조건을 사용합니다.
             if path in {"/api/requests", "/api/export.csv"}:

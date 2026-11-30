@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- CART_SIGNAL 관리자 화면 구조입니다. 주요 요소의 id는 app.js의 조회·갱신 대상과 연결됩니다. -->
 <html lang="ko">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="CART_SIGNAL 에이전트 운영 관리"><title>CART_SIGNAL · 운영 관리</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/styles.css"><script src="/assets/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="CART_SIGNAL 에이전트 운영 관리"><title>CART_SIGNAL · 운영 관리</title><link rel="icon" href="/assets/logo.png" type="image/png"><link rel="stylesheet" href="/assets/styles.css"><script src="/assets/app.js" defer></script></head>
 <body>
 <a class="skip" href="#main">본문으로 이동</a>
 <div class="app-shell">
@@ -9,14 +9,13 @@
  <!-- 브랜드와 화면 전환 메뉴 -->
  <!-- ========================================================= -->
  <aside class="sidebar">
-  <a class="brand" href="/" aria-label="CART_SIGNAL 운영 관리 홈"><span class="brand-mark">CS</span><span class="brand-name"><b>CART_SIGNAL</b><small>운영 관리</small></span></a>
+  <a class="brand" href="/" aria-label="CART_SIGNAL 운영 관리 홈"><img class="brand-logo" src="/assets/logo.png" alt="" width="40" height="40"><span class="brand-name"><b>CART_SIGNAL</b><small>운영 관리</small></span></a>
   <nav aria-label="메인 메뉴">
    <button data-view="overview" class="nav-item active" aria-current="page"><span class="icon" data-icon="grid"></span>운영 현황</button>
    <button data-view="requests" class="nav-item"><span class="icon" data-icon="inbox"></span>요청 내역</button>
    <button data-view="errors" class="nav-item"><span class="icon" data-icon="alert"></span>오류 모니터링</button>
    <button data-view="models" class="nav-item"><span class="icon" data-icon="model"></span>모델 관리</button>
    <button data-view="external" class="nav-item"><span class="icon" data-icon="database"></span>외부 데이터</button>
-   <button data-view="guide" class="nav-item"><span class="icon" data-icon="book"></span>연결 안내</button>
   </nav>
   <div class="sidebar-bottom"><div class="source-indicator"><span class="dot"></span><span id="side-mode">기록 확인 중</span></div></div>
  </aside>
@@ -28,18 +27,6 @@
     <div class="heading-actions"><button class="button secondary" id="refresh"><span class="icon" data-icon="refresh"></span>새로고침</button><a class="button primary" id="export" aria-disabled="true"><span class="icon" data-icon="download"></span>CSV 내보내기</a></div>
    </div>
    <div id="connection-error" class="connection-error" role="alert" hidden><div><strong>기록을 불러오지 못했습니다.</strong><p id="connection-message">서버 연결을 확인한 뒤 다시 시도해 주세요.</p></div><button class="button secondary" id="retry">다시 시도</button></div>
-
-   <!-- ========================================================= -->
-   <!-- 연결 안내 -->
-   <!-- ========================================================= -->
-   <section id="guide-view" hidden>
-    <div class="guide-grid">
-     <article class="panel guide-card"><span class="step-number">01</span><h2>실행 방법</h2><p>프로젝트 폴더(slack_bot.py가 있는 곳)에서 실행하세요. 프로젝트 경로를 자동으로 찾습니다.</p><pre>python admin_dashboard/run_dashboard.py --local-only</pre><p>다른 PC에서 접속해야 할 때만 --local-only를 빼고, 관리자 계정을 입력한 뒤 사용하세요.</p></article>
-     <article class="panel guide-card"><span class="step-number">02</span><h2>기록 읽기</h2><p>프로젝트의 <code>logs/app.log</code>와 날짜별 로그를 읽습니다. 로그를 수정하거나 에이전트·LLM을 실행하지 않습니다.</p><p>자동 선택한 경로가 다르면 --project 옵션으로 실제 프로젝트 폴더를 지정하세요.</p></article>
-     <article class="panel guide-card"><span class="step-number">03</span><h2>상태 해석</h2><p><b>처리 중</b>은 시작 후 30분 안에 종료 기록이 없는 요청, <b>종료 미확인</b>은 30분이 지나도 종료 기록이 없는 요청입니다. <b>검증 필요</b>는 종료 기록은 있지만 분석 성공을 확정할 근거가 없는 요청입니다.</p><p>워크플로 단계가 멈춘 요청은 실패로 집계하고, 상세 화면에 이유를 표시합니다.</p></article>
-     <article class="panel guide-card"><span class="step-number">04</span><h2>접속과 조회 범위</h2><p>다른 PC는 같은 네트워크에서 서버 PC의 IPv4 주소와 포트로 접속합니다. 방화벽 허용이 필요할 수 있습니다.</p><p>최근 로그 15개에서 파일당 최대 약 4MB를 읽습니다. 범위 밖의 기록은 통계에 포함되지 않습니다.</p></article>
-    </div>
-   </section>
 
    <!-- ========================================================= -->
    <!-- 모델 관리: LLM 모델 + 구매 예측 모델 재학습 -->
@@ -151,9 +138,19 @@
      <div id="empty-state" class="empty-state" hidden><span class="empty-icon" data-icon="inbox"></span><h3>표시할 요청이 없습니다</h3><p>검색 조건을 바꾸거나 프로젝트 로그 경로를 확인해 주세요.</p><button class="button secondary" id="clear-filters">필터 초기화</button></div>
      <div class="pagination"><span id="page-info">기록을 불러오는 중입니다.</span><div><button id="prev-page" class="page-button" aria-label="이전 페이지">←</button><span id="page-number">1</span><button id="next-page" class="page-button" aria-label="다음 페이지">→</button></div></div>
     </section>
+    <details class="panel status-help" id="status-help"><summary>상태 설명</summary>
+     <dl>
+      <dt><span class="badge completed">분석 완료</span></dt><dd>답변을 만들어 끝난 요청입니다.</dd>
+      <dt><span class="badge running">처리 중</span></dt><dd>시작 후 30분 안이고 아직 종료 기록이 없는 요청입니다.</dd>
+      <dt><span class="badge failed">실패·오류</span></dt><dd>실패로 기록됐거나 단계가 멈춘 요청입니다. 상세 화면에서 이유를 확인하세요.</dd>
+      <dt><span class="badge unverified">검증 필요</span></dt><dd>종료 기록은 있지만 성공 여부를 확정할 근거가 없는 요청입니다.</dd>
+      <dt><span class="badge unfinished">종료 미확인</span></dt><dd>30분이 지나도 종료 기록이 없는 요청입니다. 중단됐을 수 있습니다.</dd>
+      <dt><span class="badge">확인 불가</span></dt><dd>기록이 부족해 상태를 판단할 수 없는 요청입니다.</dd>
+     </dl>
+    </details>
     <div class="notices" id="notices" role="status"></div>
    </div>
-   <footer class="page-footer"><span>CART_SIGNAL · 운영 관리 · 로컬 전용</span><span id="updated-at" aria-live="polite">최근 갱신 —</span></footer>
+   <footer class="page-footer"><span>CART_SIGNAL · 운영 관리</span><span id="updated-at" aria-live="polite">최근 갱신 —</span></footer>
   </main>
  </div>
 </div>

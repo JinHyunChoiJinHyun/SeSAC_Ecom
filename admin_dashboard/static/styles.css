@@ -5,31 +5,32 @@
 /* 색상·글꼴 변수 */
 /* ========================================================= */
 :root {
-  /* 밝은 그린 사이드바 + 흰 카드 + 주황 강조 */
-  --bg: #f4f7f5;
+  /* 아주 연한 회색 바탕 + 흰 카드 + 거의 검정 글자 + 대표색 파랑 하나.
+     상태색(완료 초록·실패 빨강)은 대표색과 따로 둡니다. */
+  --bg: #f2f4f6;
   --surface: #ffffff;
-  --surface-2: #f6faf7;
-  --text: #1c2722;
-  --sub: #56655d;
-  --faint: #86948c;
-  --border: #e0e8e3;
-  --border-strong: #cdd8d1;
-  --brand-900: #1e7a4f;      /* 사이드바 (흰 글자 대비 5:1 이상) */
-  --brand-800: #24875a;      /* 기간 선택·진한 표시 */
-  --brand-700: #2e9b63;      /* 차트 기본 계열 */
-  --brand-100: #d7f0e2;
-  --brand-50: #ebf7f0;
-  --green-text: #1e7a4f;     /* 흰 바탕 위 초록 글자·링크 */
-  --accent: #f07000;         /* 주황: 주요 버튼·로고·강조 */
-  --accent-hover: #d96300;
-  --accent-text: #c25700;
-  --accent-soft: #fff1e6;
+  --surface-2: #f9fafb;
+  --text: #191f28;
+  --sub: #4e5968;
+  --faint: #8b95a1;
+  --border: #e5e8eb;
+  --border-strong: #d1d6db;
+  --brand-900: #1b64da;
+  --brand-800: #1b64da;      /* 기간 선택 등 진한 표시 */
+  --brand-700: #3182f6;      /* 차트 기본 계열 */
+  --brand-100: #d6e8ff;
+  --brand-50: #e8f3ff;       /* 선택 메뉴·유형 표시 바탕 */
+  --green-text: #1b64da;     /* 흰 바탕 위 대표색 글자·링크 (변수 이름은 예전 그대로) */
+  --accent: #3182f6;         /* 주요 버튼·로고 */
+  --accent-hover: #1b64da;
+  --accent-text: #1b64da;
+  --accent-soft: #e8f3ff;
   --good: #1f8a5b;  --good-bg: #e5f5ec;
   --warn: #9a6512;  --warn-bg: #fcf3e1;
   --bad: #c8322a;   --bad-bg: #fdeceb;
   --info: #3d5a73;  --info-bg: #eaf0f5;
-  --radius: 12px;
-  --shadow: 0 1px 2px rgba(20, 60, 40, .04), 0 2px 8px rgba(20, 60, 40, .04);
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(25, 31, 40, .04);
   font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif;
   font-size: 14px;
   color: var(--text);
@@ -267,13 +268,7 @@ tbody tr:last-child td { border-bottom: 0; }
 /* ========================================================= */
 .connection-error { display: flex; align-items: center; justify-content: space-between; gap: 14px; background: var(--bad-bg); border: 1px solid #efc9c4; color: var(--bad); padding: 14px 16px; border-radius: 10px; margin-bottom: 18px; font-size: 14px; }
 .connection-error p { margin-top: 4px; font-size: 13px; }
-.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.guide-card { padding: 22px; }
 .step-number { font-size: 12px; color: var(--accent); font-weight: 700; letter-spacing: 1.5px; display: block; margin-bottom: 10px; }
-.guide-card h2 { font-size: 17px; margin-bottom: 10px; }
-.guide-card p { color: var(--sub); font-size: 14px; line-height: 1.75; margin-bottom: 10px; }
-.guide-card pre { font: 13px/1.7 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border: 1px solid var(--border); padding: 12px; border-radius: 8px; margin: 0 0 10px; }
-.guide-card code { font-size: 13px; color: var(--brand-700); }
 
 /* ========================================================= */
 /* 요청 상세 창 */
@@ -407,8 +402,7 @@ pre.code-block { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.7 
   .nav-item { width: auto; padding: 8px 10px; font-size: 13px; }
   .nav-item .icon, .nav-count, .sidebar-bottom { display: none; }
   .nav-item.active { box-shadow: inset 0 -3px 0 var(--accent); }
-  .retrain-grid, .guide-grid, .ov-cards, .ext-cards { grid-template-columns: 1fr; }
-  .detail-meta { grid-template-columns: 1fr 1fr; }
+  .retrain-grid,   .detail-meta { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 600px) {
   main { padding: 18px 16px; }
@@ -466,3 +460,192 @@ a { color: var(--green-text); }
 .sidebar-bottom { border-top-color: var(--border); }
 .source-indicator { color: var(--sub); }
 .dot { background: var(--good); }
+
+
+/* 파랑 하나 테마 보정 */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline-color: #90c2ff; }
+.search-field:focus-within, .auto-refresh input:focus-visible + .switch { outline-color: #90c2ff; }
+.nav-item.active { box-shadow: inset 3px 0 0 var(--accent); }
+/* 메일 요청 표시는 테두리형으로 버튼 요청과 구분 */
+.q-tag.mail { background: #fff; color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent); }
+/* 강조는 상태에 맞춤: 최근 오류는 빨강, 재학습 적용 대기는 대표색 */
+#ov-errors-card.highlight { background: var(--bad-bg); border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+#ov-errors-card.highlight h2 { color: #a32820; }
+
+/* ========================================================= */
+/* 접근성·가독성 보정 (대비 4.5:1 이상, 포커스 표시 3:1 이상) */
+/* ========================================================= */
+:root {
+  --faint: #66707c;          /* 작은 보조 글자: 흰 바탕 5.0:1, 회색 바탕 4.6:1 */
+  --accent: #1b64da;         /* 주요 버튼: 흰 글자 5.3:1 */
+  --accent-hover: #1550b8;
+  --good: #18714a;           /* 완료 표시 글자: 연한 초록 바탕 위 5.0:1 */
+}
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 2px solid #1b64da; outline-offset: 2px;
+}
+.search-field:focus-within { outline: 2px solid #1b64da; outline-offset: 1px; }
+.auto-refresh input:focus-visible + .switch { outline: 2px solid #1b64da; }
+/* 기간 버튼: 포커스 표시가 잘리지 않도록 바깥 잘라내기 해제, 버튼에서 모서리 처리 */
+.date-presets { overflow: visible; }
+.date-presets button:first-child { border-radius: 7px 0 0 7px; }
+.date-presets button:last-child { border-radius: 0 7px 7px 0; }
+.date-presets button:focus-visible { position: relative; z-index: 1; }
+/* 자동 갱신 스위치: 꺼진 상태도 보이게 */
+.switch { background: #8b95a1; }
+/* 날짜 순서 오류 안내 */
+.date-note.date-error { color: var(--bad); font-weight: 600; }
+/* 실패한 재학습 단계 */
+.retrain-steps span.failed { background: var(--bad-bg); color: var(--bad); font-weight: 650; }
+
+/* ========================================================= */
+/* 화면 배치 보정 */
+/* ========================================================= */
+/* 모델 선택 칸이 좁은 화면에서 줄어들도록 */
+.llm-controls { min-width: 0; flex: 1 1 260px; justify-content: flex-end; }
+.llm-controls select { min-width: 0; flex: 1 1 220px; }
+@media (max-width: 600px) { .llm-controls { justify-content: flex-start; } .llm-controls label { flex-basis: 100%; } }
+/* 외부 데이터 카드: 날짜·파일 이름이 단어 중간에서 끊기지 않게 */
+.ext-card .retrain-facts dd { word-break: keep-all; overflow-wrap: anywhere; }
+.ext-card .retrain-actions .retrain-note { word-break: keep-all; }
+
+/* 로고 이미지 (고양이 카트) */
+.brand-logo { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex: 0 0 40px; }
+
+/* ========================================================= */
+/* 휴대폰: 요청 목록을 카드형으로 (질문 / 상태 · 접수 · 소요 / 전송 실패만 표시) */
+/* ========================================================= */
+@media (max-width: 860px) {
+  #requests-panel .table-scroll-hint, #requests-panel thead { display: none; }
+  #requests-panel table, #request-body { display: block; }
+  #request-body tr { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  #request-body tr:last-child { border-bottom: 0; }
+  #request-body td { display: block; padding: 0; border: 0; white-space: normal; }
+  #request-body .question-cell { grid-column: 1 / -1; min-width: 0; max-width: none; }
+  #request-body .question-button { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #request-body .c-time { font-size: 13px; }
+  #request-body .c-dur { font-size: 13px; }
+  #request-body .c-delivery, #request-body .c-open { display: none; }
+  #request-body .c-delivery.is-bad { display: block; grid-column: 1 / -1; font-size: 13px; order: 9; }
+}
+
+/* 수집기 카드의 '자세히' 버튼과 무신사 표의 휴대폰용 줄은 넓은 화면에서 숨김 */
+.ext-facts-toggle, .ms-sub { display: none; }
+.metric-foot, .ext-card .retrain-facts dd { word-break: keep-all; }
+.ext-card .retrain-facts dd { overflow-wrap: break-word; }
+.file-entry a { white-space: nowrap; flex: none; }
+.file-entry strong { overflow-wrap: break-word; }
+
+/* ========================================================= */
+/* 태블릿·휴대폰 (860px 이하) */
+/* ========================================================= */
+@media (max-width: 860px) {
+  /* 위쪽 메뉴: 한 줄 가로 스크롤 + 화면 위에 고정 */
+  .sidebar { position: sticky; top: 0; z-index: 10; flex-wrap: nowrap; gap: 10px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .brand { flex: none; padding: 0; }
+  .sidebar nav { flex: 1 1 auto; min-width: 0; width: auto; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; }
+  .sidebar nav::-webkit-scrollbar { display: none; }
+  .nav-item { flex: none; white-space: nowrap; min-height: 40px; padding: 8px 12px; }
+  .nav-item.active { box-shadow: none; }
+  /* 기간 선택 줄: 빠른 선택과 자동 갱신을 한 줄에, 날짜 칸은 다음 줄에 */
+  .filters { flex-wrap: wrap; gap: 8px; }
+  .date-filter { display: contents; }
+  .date-presets { order: 1; }
+  .auto-refresh { order: 2; margin-left: auto; min-height: 40px; }
+  .date-fields { order: 3; flex-basis: 100%; }
+  .date-note { order: 4; }
+  /* 누르기 쉬운 크기 (40px 이상) */
+  .date-presets button, .page-button, .close-button { min-height: 40px; min-width: 40px; }
+  .date-fields input { min-height: 40px; }
+  .text-button { min-height: 40px; display: inline-flex; align-items: center; padding: 0 6px; }
+  #ext-yc-body a, .ext-downloads a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 4px; }
+  summary { min-height: 40px; display: flex; align-items: center; }
+  /* 카드형 요청 목록: 카드 전체가 누르는 영역 */
+  #request-body tr { cursor: pointer; }
+  /* 외부 데이터 수집기 카드: 태블릿 2열 */
+  .ext-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 상세 창: 안쪽 스크롤 없이 창 하나로 */
+  .answer-block, pre.code-block { max-height: none; }
+  /* 모델 관리 LLM 줄이 화면 폭을 넘지 않게 */
+  .llm-settings { grid-template-columns: minmax(0, 1fr); }
+  .llm-row, .llm-row > div, .llm-controls { min-width: 0; max-width: 100%; }
+  .llm-controls select { width: 100%; min-width: 0; }
+  /* 그래프: 세로로 끌면 스크롤, 가로로 끌면 툴팁 */
+  .trend-chart svg { touch-action: pan-y; }
+}
+
+/* ========================================================= */
+/* 휴대폰 (600px 이하) */
+/* ========================================================= */
+@media (max-width: 600px) {
+  .brand-name { display: none; }
+  main { padding: 14px 14px 20px; }
+  /* 제목 영역: 경로·부제목 숨기고 제목과 버튼을 한 줄에 */
+  .page-heading { flex-wrap: nowrap; align-items: center; margin-bottom: 12px; gap: 8px; }
+  .breadcrumb, .page-heading p { display: none; }
+  h1 { font-size: 21px; margin: 0; }
+  .heading-actions { flex-wrap: nowrap; gap: 6px; }
+  .heading-actions .button { min-height: 40px; padding: 6px 10px; font-size: 12px; }
+  .date-note:not(.date-error) { display: none; }
+  /* 그래프 범례는 제목 아래 한 줄 */
+  .panel-heading { flex-wrap: wrap; }
+  /* 외부 데이터: 수집기 카드는 1열, 세부 항목은 '자세히'로 */
+  .ext-cards { grid-template-columns: 1fr; }
+  .ext-more-facts { display: none; }
+  .ext-more-facts.open { display: grid; }
+  .ext-facts-toggle { display: inline-flex; justify-self: start; }
+  /* 무신사 표: 순위·상품·판매가만, 할인·평점은 상품 아래 작은 줄 */
+  table:has(> #ext-ms-body) :is(th, td):nth-child(n+3) { display: none; }
+  .ext-name { min-width: 0; max-width: none; }
+  .ms-sub { display: block; font-size: 12px; color: var(--sub); margin-top: 2px; }
+  /* 유튜브 후보 표: 카테고리 열 숨김 */
+  table:has(> #ext-yc-body) :is(th, td):nth-child(3) { display: none; }
+  /* 재학습 이력 표: 경고·학습 시간 열 숨김 */
+  table:has(> #rt-history) :is(th, td):nth-child(n+5) { display: none; }
+  /* 재학습 입력칸: 라벨과 입력칸을 한 줄씩 */
+  .retrain-form label { flex-basis: 100%; }
+  .retrain-form input { width: 100%; }
+  /* 상세 창 정보는 2열 */
+  .detail-meta { grid-template-columns: 1fr 1fr; }
+  .file-entry { flex-wrap: wrap; }
+}
+
+/* 휴대폰 가로 모드(높이가 낮을 때): 상세 창 머리 줄이기 */
+@media (max-height: 500px) {
+  .dialog-head { padding: 8px 16px; }
+  .dialog-head h2 { font-size: 16px; }
+  dialog { max-height: 96vh; }
+}
+@media (max-width: 860px) {
+  /* 한 줄 메뉴 길이만큼 화면 틀이 늘어나지 않게 */
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .sidebar, .app-main { min-width: 0; }
+  .button, select, .table-tools select, .ext-tools select { min-height: 40px; }
+  #ext-ms-body .ext-name a { display: inline-block; padding: 6px 0; }
+}
+/* 가로 모드처럼 화면 높이가 낮을 때: 메뉴·제목 영역을 휴대폰처럼 줄임 */
+@media (max-width: 860px) and (max-height: 500px) {
+  .brand-name { display: none; }
+  main { padding-top: 12px; }
+  .page-heading { flex-wrap: nowrap; align-items: center; margin-bottom: 10px; }
+  .breadcrumb, .page-heading p { display: none; }
+  h1 { font-size: 21px; margin: 0; }
+  .date-note:not(.date-error) { display: none; }
+}
+@media (max-width: 860px) {
+  /* 최근 오류 항목도 누르기 쉽게 */
+  .ov-list .ov-main button { padding: 8px 0; }
+}
+@media (max-width: 860px) {
+  /* 최근 오류 항목·무신사 상품 링크도 40px 이상 */
+  .ov-list .ov-main button { padding: 0; min-height: 40px; display: flex; align-items: center; }
+  #ext-ms-body .ext-name a { display: flex; align-items: center; min-height: 40px; padding: 0; }
+}
+
+/* 요청 내역·오류 모니터링 아래 접힌 상태 설명 */
+.status-help { margin-top: 14px; padding: 4px 20px 6px; }
+.status-help[open] { padding-bottom: 16px; }
+.status-help summary { padding: 10px 0; font-size: 14px; }
+.status-help dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 14px; margin: 6px 0 0; font-size: 13px; align-items: center; }
+.status-help dd { margin: 0; color: var(--sub); }
+@media (max-width: 600px) { .status-help dl { grid-template-columns: 1fr; gap: 4px; } .status-help dd { margin-bottom: 8px; } }
