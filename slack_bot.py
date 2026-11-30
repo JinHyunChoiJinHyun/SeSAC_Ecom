@@ -1966,6 +1966,21 @@ def main():
             ack()
             # 관리자 대시보드 요청 기록용 결과 (버튼 처리 성공·실패와 마지막 안내문)
             outcome = {}
+
+            class _RecordingClient:
+                # 중간에 거절·안내하고 끝나는 경우도 사용자에게 보낸 마지막 문구를 기록에 남깁니다.
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def chat_postMessage(self, **kwargs):
+                    if isinstance(kwargs.get('text'), str):
+                        outcome['last_text'] = kwargs['text']
+                    return self._inner.chat_postMessage(**kwargs)
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            client = _RecordingClient(client)
             # 이메일 작업은 Slack 3초 응답 제한 밖에서 워커로 처리
             def _job():
                 import json as _json
@@ -2034,6 +2049,11 @@ def main():
                             except Exception: pass
                         message = confirm_recipient(BASE_DIR, evt, value.get('nonce'),
                                                     action_id in ('cartrecipient_yes','cartrecipient_send'), final=action_id in ('cartrecipient_send','cartrecipient_cancel'))
+                        # SMTP 실패·결과 불명확(UNKNOWN), 메일 문구 무결성 오류는 발송 실패로 기록합니다.
+                        if (_read_state(BASE_DIR, evt).get('pending') or {}).get('status') == 'UNKNOWN' and prior.get('status') != 'UNKNOWN':
+                            outcome['failure'] = 'MailDeliveryUnknown'
+                        elif message.startswith('메일 문구 무결성 오류'):
+                            outcome['failure'] = 'MailIntegrityError'
                         if action_id == 'cartrecipient_no' and prior.get('nonce') == value.get('nonce') and (_read_state(BASE_DIR,evt).get('pending') or {}).get('status') == 'CANCELLED':
                             post_buttons(client,evt,choose=True)
                         if action_id == 'cartrecipient_yes' and prior.get('nonce') == value.get('nonce') and prior.get('status') == 'AWAITING_CONFIRMATION':
@@ -2071,11 +2091,15 @@ def main():
                 channel = (body.get('channel') or {}).get('id') or (body.get('container') or {}).get('channel_id') or ''
                 with request_log(f'[메일 버튼] {label}'):
                     _job()
+                    answer = outcome.get('answer') or outcome.get('last_text')
+                    details = {'answer': answer[:4000]} if answer else {}
                     if outcome.get('error_type'):
                         bridge._record_result({'channel': channel}, 'failed', 'not_attempted',
-                                              error_type=outcome['error_type'])
+                                              error_type=outcome['error_type'], **details)
+                    elif outcome.get('failure'):
+                        bridge._record_result({'channel': channel}, 'failed', 'success',
+                                              error_type=outcome['failure'], **details)
                     else:
-                        details = {'answer': outcome['answer'][:4000]} if outcome.get('answer') else {}
                         bridge._record_result({'channel': channel}, 'completed', **details)
             bridge.executor.submit(_logged_job)
 

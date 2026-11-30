@@ -42,8 +42,10 @@ ROUTE_LINE = re.compile(r"^route\s*=\s*(\w+)\s*/\s*(.*)$")
 AGENT_RUN_LINE = re.compile(r"^\[[^\]]+ Agent\] (\w+) 실행")
 # ADMIN_RESULT 실패 유형별 안내 (그 밖의 유형은 이름을 그대로 표시)
 FAILURE_TEXT = {
-    "WorkflowBlocked": "워크플로 단계가 실패해 멈췄습니다. 사용자는 [다시 시도] 버튼으로 이어갈 수 있습니다.",
+    "WorkflowBlocked": "워크플로 단계가 멈췄습니다. 멈춘 이유는 최종 답변과 상세 로그에서 확인하세요.",
     "FileProcessingFailed": "첨부 파일을 처리하지 못했습니다.",
+    "MailDeliveryUnknown": "메일 발송 결과를 확정하지 못했습니다(SMTP 오류 등). Gmail 발신함을 확인하세요. 자동으로 다시 보내지 않습니다.",
+    "MailIntegrityError": "메일 문구 무결성 검사에 실패해 발송하지 않았습니다.",
     "ModelSettingsError": "LLM 모델 설정을 읽지 못해 요청을 처리하지 않았습니다.",
 }
 # 종료 기록 없이 이 시간이 지나면 처리 중이 아니라 '종료 미확인'으로 봅니다.
@@ -181,9 +183,11 @@ def parse_logs(paths: list[Path], max_bytes: int = 4_000_000) -> tuple[list[dict
             if agent_run:
                 _add_stage(run, AGENT_TITLES.get(agent_run.group(1), agent_run.group(1)), stamp)
             # Slack에 올린 파일 경로는 업로드 완료 표시 다음 줄에 기록됩니다.
+            # 파일 경로는 가림 처리 전 원문으로 저장합니다(icon@2x.png 같은 이름이 이메일로 오인돼 가려지지 않도록).
+            # 화면에는 경로가 아니라 허용 폴더 안의 실제 파일 이름만 보여 줍니다(file_ref).
             if run.pop("_upload", False) and not message.startswith("["):
-                if message.strip() not in run["files"]:
-                    run["files"].append(message.strip())
+                if raw_message.strip() not in run["files"]:
+                    run["files"].append(raw_message.strip())
             if message.startswith("[Slack 파일 업로드 완료]"):
                 run["_upload"] = True
             is_error = level in {"ERROR", "CRITICAL"} or bool(ERROR_SIGNAL.search(message))
