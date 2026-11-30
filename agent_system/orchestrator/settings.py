@@ -31,7 +31,7 @@ CHART_ONLY_FOLLOWUP = True
 #         AUTO_RESET_HOURS 시간이 지나 새 메시지가 오면, 이전 대화 기록과 직전 분석 요약을 지우고
 #         새 대화로 시작합니다. (이전 조건이 잘못 이어지는 것을 막기 위함)
 # False : 시간과 관계없이 대화를 계속 이어 갑니다.
-AUTO_RESET_ENABLED = True
+AUTO_RESET_ENABLED = False
 AUTO_RESET_HOURS = 12
 
 
