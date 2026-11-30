@@ -48,11 +48,18 @@ def data_dir() -> Path:
 
 
 def latest_folder(folder: Path | None = None) -> Path:
-    """database/musinsa/YYYYMMDD/ 날짜 폴더가 있으면 가장 최근 폴더, 없으면 기본 폴더."""
+    """database/musinsa/YYYYMMDD/ 날짜 폴더가 있으면 가장 최근 폴더, 없으면 기본 폴더.
+
+    수집기는 모든 대분류를 끝까지 수집한 폴더에만 _complete.json 을 남깁니다.
+    수집 중이거나 일부만 성공한 폴더를 읽지 않도록 완료 표시가 있는 폴더를 우선하고,
+    완료 표시가 있는 폴더가 하나도 없을 때만(완료 표시 도입 전 데이터) 가장 최근 폴더를 씁니다.
+    관리자 대시보드(admin_dashboard/external_data.py)도 같은 기준으로 보여 줍니다.
+    """
     folder = folder or data_dir()
     dated = sorted(d for d in folder.glob("*") if d.is_dir() and d.name.isdigit() and len(d.name) == 8
                    and any(d.glob("*.csv"))) if folder.is_dir() else []
-    return dated[-1] if dated else folder
+    complete = [d for d in dated if (d / "_complete.json").is_file()]
+    return (complete or dated or [folder])[-1]
 
 
 def normalize_columns(frame: pd.DataFrame) -> pd.DataFrame:

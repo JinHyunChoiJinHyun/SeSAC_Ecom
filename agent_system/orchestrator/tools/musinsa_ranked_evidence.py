@@ -145,14 +145,28 @@ def load_ranked_evidence(category: str, subtype: str, *, product_gender=None) ->
         return analyze_ranked(products, details, reviews, subtype, product_gender=product_gender)
     from agent_system.common_tools.external_data import musinsa_sample
     from shared_analysis.market.category_comparison import normalize_category
-    sets = [(key, value) for key, value in musinsa_sample.file_sets().items()
-            if normalize_category(key) == category]
-    if len(sets) != 1:
+    all_sets = musinsa_sample.file_sets()
+    sets = [(key, value) for key, value in all_sets.items() if key and normalize_category(key) == category]
+    combined = not sets and '' in all_sets
+    if not combined and len(sets) != 1:
         raise ValueError('일치하는 무신사 카테고리 파일 세트가 정확히 1개여야 합니다.')
-    files = sets[0][1]
-    products = pd.read_csv(files['ranking'], dtype={'item_id': str})
-    info = pd.read_csv(files['add_info'], dtype={'item_id': str}) if 'add_info' in files else pd.DataFrame()
-    reviews = pd.read_csv(files['review'], dtype={'item_id': str, 'review_id': str}) if 'review' in files else pd.DataFrame()
+    # 대분류별 파일 세트, 또는 수집기가 5개 대분류를 한 파일에 합쳐 저장한 세트(category 열로 구분)
+    files = all_sets[''] if combined else sets[0][1]
+
+    def read(kind, **kw):
+        if kind not in files:
+            return pd.DataFrame()
+        # 수집기의 새 컬럼 이름(product_gender·reviewer_gender·collected_date)과 영문 대분류 코드를 맞춰 읽습니다.
+        frame = musinsa_sample.normalize_columns(pd.read_csv(files[kind], **kw))
+        if combined and 'category' in frame:
+            frame = frame.loc[frame['category'].map(normalize_category).eq(category)].copy()
+        return frame
+
+    products = read('ranking', dtype={'item_id': str})
+    info = read('add_info', dtype={'item_id': str})
+    reviews = read('review', dtype={'item_id': str, 'review_id': str})
+    if products.empty:
+        raise ValueError(f'무신사 카테고리 상품이 없습니다: {category}')
     if product_gender is None:
         return analyze_ranked(products, info, reviews, subtype)
     return analyze_ranked(products, info, reviews, subtype, product_gender=product_gender)
