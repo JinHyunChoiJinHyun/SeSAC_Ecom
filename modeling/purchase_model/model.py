@@ -3,8 +3,9 @@
 모델   조합 c, 고객 입력 x(같은 품목 90일 구매 수(log1p), 마지막 구매 후 일수(log), 90일 구매일 수(log)):
        score_logit = a_c + x̃·β_c,  β_c = β0 + Γ z_c + u_c,  x̃ = (x − 평균) / 표준편차 (학습 집계의 사례 가중)
        z_c = [조합 학습 구매율(log, 표준화), 품목 학습 구매율(log, 표준화), 상품군 더미(학습 조합 15개 이상 상품군, 나머지 '기타')]
+       상품군 = 그 품목×색상 상품 중 가장 많은 상품군(DuckDB MODE). 동점이면 MODE가 하나를 고르며 어느 쪽인지 보장되지 않음
        목적함수·풀이는 _hier.py (λ=10, 뉴턴 감소량 ≤ 1e-9, 최대 100회)
-학습   as_of 기준 12개 학습 월요일(U+30일 ≤ as_of, U−90일 ≥ 첫 거래일), 라벨 = [U, U+30)에 그 조합 구매.
+학습   as_of 기준 12개 학습 월요일(U+30일 ≤ as_of, U+30일 ≤ complete_through+1일, U−90일 ≥ 첫 거래일), 라벨 = [U, U+30)에 그 조합 구매.
        학습 대상 = Unknown이 아닌 조합 중 학습 양성 > 0 이고 음성 > 0 인 전체 조합
 지원   점수는 학습에 포함된 조합만 낸다. 양성 0 조합·Unknown·카탈로그 밖 조합은 UnsupportedCombo
 점수   prob_uncalibrated = σ(score_logit). 보정되지 않은 값이며, 순위는 score_logit 내림차순·동점 customer_id 오름차순
@@ -214,7 +215,7 @@ def train_model(data: HMData, as_of, complete_through=None, lam: float = LAMBDA)
         "x_standardize": "학습 집계의 사례 가중 평균·표준편차",
         "z": {"columns": ["z1 log((조합 양성+0.5)/(N+1)) 표준화", "z2 log((품목 양성+0.5)/(N+1)) 표준화"] + [f"상품군={lv}" for lv in levels[1:]],
               "standardize_mean_sd": zst, "group_levels": levels, "group_reference": levels[0],
-              "group_rule": f"학습 조합 {GROUP_MIN_COMBOS}개 이상 상품군만 수준, 나머지 '기타'"},
+              "group_rule": f"학습 조합 {GROUP_MIN_COMBOS}개 이상 상품군만 수준, 나머지 '기타'. 조합의 상품군은 상품 수 최다 상품군(MODE), 동점이면 선택 보장 없음"},
         "objective": "Σ w·logloss + (λ/2)Σ||u_c||² + ½(||β0||² + ||Γ||²), 절편 벌점 없음",
         "lambda": lam, "solver": "Schur 뉴턴 + Armijo", "stop": f"뉴턴 감소량 ≤ {DEC_TOL}, 최대 {MAX_ITER}회",
         "fit": {"status": f["status"], "iters": int(f["iters"]), "final_decrement": last["newton_decrement"], "J": f["J"],

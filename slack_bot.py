@@ -548,6 +548,27 @@ class SlackBridge:
         return True
 
     def _r424_file_batch(self,client,event,jobs):
+        # 첨부 파일 처리도 관리자 대시보드에 하나의 요청으로 기록합니다.
+        from env.logger import request_log
+        from env.model_settings import model_request, ModelSettingsError
+        names = ', '.join(str(f.get('name') or '파일') for _, f in jobs)
+        text = re.sub(r'<@[^>]+>', '', str(event.get('text') or '')).strip()
+        with request_log(f'[파일 첨부] {names}' + (f' | {text}' if text else '')):
+            from agent_system.common_tools.decision_log import log_decision
+            log_decision("slack", "첨부 파일 처리 (수정한 Word → PDF 변환 / 완성본 PNG 등록)")
+            try:
+                with model_request():
+                    error_type = self._r424_file_batch_run(client, event, jobs)
+            except ModelSettingsError:
+                LOGGER.error("요청 모델 설정을 확인하지 못했습니다.")
+                error_type = 'ModelSettingsError'
+            if error_type:
+                self._record_result(event, 'failed', 'not_attempted', error_type=error_type)
+            else:
+                self._record_result(event, 'completed')
+
+    def _r424_file_batch_run(self,client,event,jobs):
+        """첨부 처리 본문. 실패하면 예외 이름을, 성공하면 None을 돌려줍니다."""
         from interfaces.slack.report_finalize import process_uploaded_png
         from agent_system.approval_demo import recipient_flow as r, delivery_r42 as d
         question = re.sub(r'<@[^>]+>', '', str(event.get('text') or '')).strip()
@@ -559,7 +580,7 @@ class SlackBridge:
             r._check_delivery_state(state,event)
             for fn,f in jobs:
                 ok=fn(client,event,f,defer=True) if fn is process_uploaded_png else fn(client,event,f)
-                if ok is not True: return
+                if ok is not True: return 'FileProcessingFailed'
             if r.MAIL_INTENT.search(question):
                 result=self.runner(question,event)
                 client.chat_postMessage(**kwargs,text=result['final_answer'])
@@ -573,7 +594,10 @@ class SlackBridge:
                     status=(state.get('pending') or {}).get('status')
                     client.chat_postMessage(**kwargs,text='수신자 확인 버튼을 눌러 주세요.' if status=='AWAITING_CONFIRMATION' else '최종 PDF를 확인하고 수신자를 지정해 주세요.' if state.get('pdf') else '수정 Word를 첨부해 주세요.')
         except Exception as exc:
+            LOGGER.exception('첨부 파일 처리 실패: %s', type(exc).__name__)
             client.chat_postMessage(**kwargs,text='파일 처리 실패: '+(str(exc) if isinstance(exc,ValueError) else type(exc).__name__))
+            return type(exc).__name__
+        return None
 
     # =====================================================
     # DM 수신
@@ -1003,6 +1027,14 @@ class SlackBridge:
         """안내 문구 대신 명시적인 처리 결과를 공통 로그에 기록합니다."""
         from env.logger import get_logger
 
+        # 답변 본문은 로그 파일에 30일 보관되므로 인증정보·이메일 주소를 가린 뒤 기록합니다.
+        if isinstance(details.get("answer"), str):
+            try:
+                from admin_dashboard.service import redact
+                details["answer"] = redact(details["answer"])
+            except Exception:
+                details["answer"] = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[이메일 가림]", details["answer"])
+
         get_logger().info(
             "ADMIN_RESULT %s",
             json.dumps(
@@ -1030,8 +1062,12 @@ class SlackBridge:
             # 대화 기억(멀티턴)을 위해 Slack 이벤트도 함께 넘깁니다.
             # CART_SIGNAL_PROGRESS_V1: 같은 작업 스레드에서 Agent 단계별 Slack 상태 갱신
             from agent_system.orchestrator.tools.progress_status import progress_scope
-            with progress_scope(lambda text: self._set_status(client, event, status_ts, text)):
+            from agent_system.common_tools.decision_log import scope as _decision_scope, log_decision as _log_decision
+            with progress_scope(lambda text: self._set_status(client, event, status_ts, text)), _decision_scope() as _decision:
                 result = self.runner(question, event)
+                if not _decision["logged"]:
+                    # 어떤 분기에서도 판단 이유를 남기지 않은 요청: 결과 종류로만 기록합니다.
+                    _log_decision("slack", "Slack 단계 안내 응답 (세부 판단 이유 미기록)")
             # 예외 없이 오류 State가 반환된 경우도 실패로 처리합니다.
             # 단, 출처 일시 사용 불가처럼 사용자에게 안내할 오류는 답변으로 전달합니다.
             if result.get("error") and not _is_user_facing_error(result):
@@ -1061,7 +1097,13 @@ class SlackBridge:
         # 답변 생성·검증 완료 안내 및 결과 전송 시작
         # 표시 시간은 결과 생성·검증까지이며 Slack 전송 완료를 뜻하지 않습니다.
         # =================================================
-        self._record_result(event, "completed")
+        # 관리자 대시보드 요청 상세에서 최종 답변을 확인할 수 있도록 앞부분만 기록합니다(가림 처리는 _record_result).
+        # 워크플로 단계가 실패해 멈췄으면 답변(재시도 안내)은 보내되 처리 결과는 실패로 기록합니다.
+        workflow_blocked = (result.get("turn_type") == "workflow"
+                            and (result.get("workflow_run") or {}).get("status") == "blocked")
+        outcome = "failed" if workflow_blocked else "completed"
+        blocked_detail = {"error_type": "WorkflowBlocked"} if workflow_blocked else {}
+        self._record_result(event, outcome, answer=answer[:4000], **blocked_detail)
         elapsed = time.perf_counter() - started
         self._set_status(
             client, event, status_ts,
@@ -1108,7 +1150,7 @@ class SlackBridge:
         except Exception as exc:
 
             self._record_result(
-                event, "completed", "failed", error_type=type(exc).__name__,
+                event, outcome, "failed", error_type=type(exc).__name__,
             )
             LOGGER.exception(
                 "Delivery Agent 실행 실패 (%s)",
@@ -1137,7 +1179,7 @@ class SlackBridge:
         delivery_status = delivery_result.get("status", "unknown")
         if delivery_status not in {"success", "failed", "partial_success"}:
             delivery_status = "unknown"
-        self._record_result(event, "completed", delivery_status)
+        self._record_result(event, outcome, delivery_status, **blocked_detail)
 
         # =================================================
         # Delivery 실패
@@ -1463,6 +1505,11 @@ def main():
     # Agent Runner
     # =====================================================
 
+    def _slack_reason(reason):
+        """그래프(총괄 노드)를 거치지 않고 Slack 단계에서 처리한 요청의 판단 이유."""
+        from agent_system.common_tools.decision_log import log_decision
+        log_decision("slack", reason)
+
     def runner(question, event):
         # CART_SIGNAL_RESET_R12: 명시적 초기화·취소는 모든 별도 라우터보다 먼저 처리한다.
         # 동일 채널·사용자의 새 분석은 새 체크포인트 ID를 사용하므로 이전 상품·승인·분석이 상속되지 않는다.
@@ -1486,10 +1533,12 @@ def main():
             try:
                 snapshot = conversation_graph.get_state({'configurable':{'thread_id':_active_id}})
                 values = getattr(snapshot,'values',None) or {}
+                _slack_reason("완성본 검토 버튼 처리 (승인·반려·수정)")
                 result = content_agent.handle_final_page_button(event['cart_signal_action'],BASE_DIR,event,values.get('workflow_run') or {},values.get('campaign') or {})
                 return {**result,'thread_id':_active_id}
             except Exception as exc:
                 LOGGER.warning('R4282 final page button failed (%s)',type(exc).__name__)
+                _slack_reason("완성본 검토 버튼 처리 실패 → 최신 완성본 재조회 안내")
                 return {'turn_type':'chitchat','final_answer':'완성본 검토 상태를 확인할 수 없습니다. 최신 완성본을 다시 조회해 주세요.','completed_steps':[]}
         if "cart_signal_action" in event:
             from agent_system.orchestrator.tools.button_dispatch_r32 import dispatch_cart_signal_button
@@ -1516,6 +1565,7 @@ def main():
 
         _start_payload = _parse_new_analysis(question)
         if _start_payload is not None:
+            _slack_reason("새 분석 시작 명령")
             allowed, reason = _session_switch_allowed(conversation_graph, _active_id)
             if not allowed:
                 return {"turn_type": "chitchat", "final_answer": reason, "completed_steps": []}
@@ -1586,11 +1636,14 @@ def main():
             final_record428 = None
         kind428 = final428.intent(question, previous, reviewing=bool(final_record428 and final_record428.get('status')=='review'))
         if kind428:
+            _slack_reason("기획전 페이지 완성본 요청 (생성·수정·확정)")
             return {**content_agent.handle_final_page(kind428,question,BASE_DIR,event,_target_run,_target_campaign),'thread_id':_active_id}
         if evidence_request(question):
+            _slack_reason("고객 선정 근거 다시 보기 요청")
             try: return replay(_target_run,_target_campaign,_active_id,event.get('user',''))
             except ValueError as exc: return {'turn_type':'chitchat','final_answer':str(exc),'completed_steps':[]}
         if re.fullmatch(r'(?:최종본(?:으로)?\s*(?:만들어|변환해)|PDF\s*(?:로)?\s*변환해)(?:줘|주세요)[.!]?',str(question).strip(),re.I):
+            _slack_reason("PDF 변환 요청 → 수정한 Word 파일 첨부 필요 안내")
             return {'turn_type':'chitchat','final_answer':'수정한 Word 파일을 첨부해 주세요. 첨부한 파일을 PDF로 변환합니다.','completed_steps':[]}
         from agent_system.orchestrator.tools import audience_scope_r426 as audience426
         if (_target_run.get('workflow') == 'trend_planning' and _target_run.get('status') != 'cancelled'
@@ -1599,6 +1652,7 @@ def main():
                          and not audience426.current_target(_target_run.get('campaign_target_r39'), _target_campaign, _target_run)))):
             # 발송 중/결과 불명확 상태를 덮어쓰지 않는다. 원래 스레드와 다른 스레드도 검사.
             try:
+                _slack_reason("고객 타깃 변경 요청 → 메일 발송 상태 확인")
                 if recipient39.campaign_delivery_busy(BASE_DIR,event,_target_run.get('run_id')):
                     return {'turn_type':'chitchat','final_answer':'이메일 발송 중이거나 결과 확인이 필요합니다. 결과 확인 후 고객 타깃을 변경해 주세요.','completed_steps':[]}
             except (ValueError,OSError):
@@ -1611,6 +1665,7 @@ def main():
             from agent_system.approval_demo.mail_copy_r424 import is_edit
             selected_for_mail=target39.confirmed_for_report(_target_run,_target_campaign)
             if selected_for_mail and is_edit(question) and not re.search(r'고객군|세그먼트|핵심\s*타깃|교차판매|재활성화',str(question)):
+                _slack_reason("사내 메일 문구 수정 요청")
                 from agent_system.approval_demo.session_r424 import resolve
                 from agent_system.agents.campaign_execution_agent import revise_mail
                 try:
@@ -1620,6 +1675,7 @@ def main():
                 except ValueError as exc:
                     return {'turn_type':'chitchat','final_answer':str(exc),'completed_steps':[]}
             if recipient39.MAIL_INTENT.search(str(question)) and (recipient39.ROLE_PATTERN.search(str(question)) or '메일' in question or '발송' in question):
+                _slack_reason("사내 메일(팀장 보고) 발송 요청 → 보고서·수신자 확인")
                 selected39 = target39.confirmed_for_report(_target_run, _target_campaign)
                 from agent_system.orchestrator.tools.campaign_copy_r41 import approved as copy41_approved
                 if selected39 and selected39.get('policy') == 'r40_v1' and not copy41_approved(_target_run, _target_campaign):
@@ -1654,9 +1710,11 @@ def main():
         else:
             # 새 분석에서 이전 기획전의 스레드 상태를 통해 발송하지 않는다.
             if recipient39.MAIL_INTENT.search(str(question)) and recipient39._read_state(BASE_DIR,event).get('target',{}).get('kind')=='r39':
+                _slack_reason("사내 메일 요청 → 현재 기획전 보고서가 없어 안내")
                 return {'turn_type':'chitchat','final_answer':'현재 기획전의 보고서를 먼저 생성해 주세요. 이전 기획전 파일은 재사용하지 않습니다.','completed_steps':[]}
             recipient_result = route_recipient_flow(question, event, BASE_DIR, campaign=_target_campaign)
         if recipient_result is not None:
+            _slack_reason("사내 메일 수신자 지정·확인 요청")
             return recipient_result
 
         # CART_APPROVAL_SLACK_DEMO_V1: 명시적 승인시연 명령만 별도 처리한다.
@@ -1664,6 +1722,7 @@ def main():
         from agent_system.agents.campaign_execution_agent import run_approval_demo_command
         approval_result = run_approval_demo_command(question, event, repo_root=BASE_DIR)
         if approval_result is not None:
+            _slack_reason("승인 시연 명령")
             return approval_result
 
         # Orchestrator 그래프: 일상 대화는 바로 답하고,
@@ -1693,6 +1752,7 @@ def main():
         else:
             action, proposed_question = before_turn(base_thread_id, question)
             if action == "ask":
+                _slack_reason("분석 주제 변경 감지 → 새 분석 세션 분리 여부 확인")
                 allowed, reason = switch_allowed(conversation_graph, thread_id)
                 if not allowed:
                     abandon_pending(base_thread_id)
@@ -1924,9 +1984,31 @@ def main():
         # Slack 앱 설정에서 Interactivity & Shortcuts를 켜야 합니다.
         # =================================================
 
+        RECIPIENT_BUTTON_LABELS = {
+            'cartrecipient_yes': '수신자 확인 · 네', 'cartrecipient_no': '수신자 확인 · 아니요',
+            'cartrecipient_send': '발송', 'cartrecipient_cancel': '발송 취소',
+        }
+
         @app.action(re.compile("^cartrecipient_"))
         def handle_recipient_button(ack, body, client):
             ack()
+            # 관리자 대시보드 요청 기록용 결과 (버튼 처리 성공·실패와 마지막 안내문)
+            outcome = {}
+
+            class _RecordingClient:
+                # 중간에 거절·안내하고 끝나는 경우도 사용자에게 보낸 마지막 문구를 기록에 남깁니다.
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def chat_postMessage(self, **kwargs):
+                    if isinstance(kwargs.get('text'), str):
+                        outcome['last_text'] = kwargs['text']
+                    return self._inner.chat_postMessage(**kwargs)
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            client = _RecordingClient(client)
             # 이메일 작업은 Slack 3초 응답 제한 밖에서 워커로 처리
             def _job():
                 import json as _json
@@ -1995,6 +2077,11 @@ def main():
                             except Exception: pass
                         message = confirm_recipient(BASE_DIR, evt, value.get('nonce'),
                                                     action_id in ('cartrecipient_yes','cartrecipient_send'), final=action_id in ('cartrecipient_send','cartrecipient_cancel'))
+                        # SMTP 실패·결과 불명확(UNKNOWN), 메일 문구 무결성 오류는 발송 실패로 기록합니다.
+                        if (_read_state(BASE_DIR, evt).get('pending') or {}).get('status') == 'UNKNOWN' and prior.get('status') != 'UNKNOWN':
+                            outcome['failure'] = 'MailDeliveryUnknown'
+                        elif message.startswith('메일 문구 무결성 오류'):
+                            outcome['failure'] = 'MailIntegrityError'
                         if action_id == 'cartrecipient_no' and prior.get('nonce') == value.get('nonce') and (_read_state(BASE_DIR,evt).get('pending') or {}).get('status') == 'CANCELLED':
                             post_buttons(client,evt,choose=True)
                         if action_id == 'cartrecipient_yes' and prior.get('nonce') == value.get('nonce') and prior.get('status') == 'AWAITING_CONFIRMATION':
@@ -2017,10 +2104,34 @@ def main():
                             except Exception:
                                 LOGGER.exception('R39_REPORT_COMPLETION_FAILED')
                                 message += '\n발송은 완료됐지만 워크플로 종료 상태를 저장하지 못했습니다.'
+                    outcome['answer'] = message
                     client.chat_postMessage(channel=channel, thread_ts=value.get('thread_ts'), text=message)
                 except Exception as exc:
+                    outcome['error_type'] = type(exc).__name__
                     LOGGER.exception('승인 수신자 처리 실패: %s', type(exc).__name__)
-            bridge.executor.submit(_job)
+
+            def _logged_job():
+                # 메일 버튼도 일반 요청처럼 시작·결과·종료를 같은 요청 ID로 기록합니다.
+                from env.logger import request_log
+                action_id = ((body.get('actions') or [{}])[0]).get('action_id') or ''
+                label = RECIPIENT_BUTTON_LABELS.get(action_id) or (
+                    '담당자 선택' if action_id.startswith('cartrecipient_pick_') else action_id)
+                channel = (body.get('channel') or {}).get('id') or (body.get('container') or {}).get('channel_id') or ''
+                with request_log(f'[메일 버튼] {label}'):
+                    from agent_system.common_tools.decision_log import log_decision
+                    log_decision("button", f"사내 메일 버튼 응답: {label}")
+                    _job()
+                    answer = outcome.get('answer') or outcome.get('last_text')
+                    details = {'answer': answer[:4000]} if answer else {}
+                    if outcome.get('error_type'):
+                        bridge._record_result({'channel': channel}, 'failed', 'not_attempted',
+                                              error_type=outcome['error_type'], **details)
+                    elif outcome.get('failure'):
+                        bridge._record_result({'channel': channel}, 'failed', 'success',
+                                              error_type=outcome['failure'], **details)
+                    else:
+                        bridge._record_result({'channel': channel}, 'completed', **details)
+            bridge.executor.submit(_logged_job)
 
         @app.action(re.compile("^carttopic_"))
         def handle_topic_button(ack, body, client):

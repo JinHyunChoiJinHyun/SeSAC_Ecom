@@ -292,3 +292,9 @@ project_agent/
 
 # 구매 예측 모델 바이너리 (별도 전달)
 /modeling/purchase_model/models/
+
+# 관리자 대시보드 실행 기록
+/admin_dashboard/runtime/
+
+# 외부 데이터 수집기 실행 결과
+/external_data/data/

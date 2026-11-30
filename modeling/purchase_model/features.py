@@ -1,4 +1,4 @@
-"""입력 변수·기간 규칙 (구매 예측 모델 패키지 전용 복사본)
+"""입력 변수·기간 규칙 (구매 예측 모델)
 
 변수: 같은 품목 90일 구매 수(log1p), 마지막 구매 후 일수(log), 90일 구매일 수(log). 입력은 점수 기준일 직전 90일 거래만 사용한다.
 """
@@ -149,4 +149,4 @@ def _versions() -> dict:
     import sys
     return {"python": sys.version.split()[0], "platform": platform.platform(), "numpy": np.__version__,
             "pandas": pd.__version__, "scipy": scipy.__version__, "duckdb": duckdb.__version__,
-            "joblib": joblib.__version__, "purchase_model": PACKAGE_VERSION}
+            "joblib": joblib.__version__, "modeling.purchase_model": PACKAGE_VERSION}

@@ -1,5 +1,5 @@
-"""구매 예측 모델 패키지 — 기준일별 하나의 계층형 로지스틱 회귀로 학습 가능한 모든 품목·색상의 고객 점수 (프로젝트 기본 방식)"""
-from .data import HMData, article_attributes, connect_parquet, connect_team, from_connection
+"""구매 예측 모델 패키지 — 기준일별 하나의 계층형 로지스틱 회귀로 학습 가능한 모든 품목·색상의 고객 점수"""
+from .data import HMData, article_attributes, connect_hm, connect_parquet, from_connection
 from .errors import (
     ArticleNotFound,
     ComboNotFound,
@@ -33,4 +33,7 @@ from .model import (
 )
 from .taste import target_from_article, taste_scores
 
-__version__ = "0.1.0"
+
+def connect_team(repo_root=None):
+    """이전 이름 호환용(evaluation_metrics 등). 팀원 변경으로 connect_hm()을 사용합니다."""
+    return connect_hm()

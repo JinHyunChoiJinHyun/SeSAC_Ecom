@@ -97,11 +97,12 @@ def main(argv=None):
     # -----------------------------------------------------
     # 실행 옵션, 프로젝트 경로 및 정적 파일 검증
     # -----------------------------------------------------
-    parser = argparse.ArgumentParser(description="SeSAC Ecom 관리자 대시보드 실행")
+    parser = argparse.ArgumentParser(description="CART_SIGNAL 관리자 대시보드 실행")
     parser.add_argument("--project", help="프로젝트 경로. 생략하면 자동 탐색")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--local-only", action="store_true", help="내 PC에서만 접속")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--read-only", action="store_true", help="시연용: 모든 변경 POST 차단")
     parser.add_argument("--check", action="store_true", help="서버 실행 없이 파일·경로 확인")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
@@ -110,7 +111,7 @@ def main(argv=None):
         project = project_path(args.project)
     except ValueError as exc:
         parser.error(str(exc))
-    for name in ("index.html", "styles.css", "app.js", "favicon.svg"):
+    for name in ("index.html", "styles.css", "app.js", "favicon.svg", "logo.png"):
         if not (Path(__file__).parent / "static" / name).is_file():
             parser.error(f"화면 파일이 없습니다: static/{name}. admin_app 폴더 전체를 복사해 주세요.")
     print(f"프로젝트: {project}", flush=True)
@@ -145,7 +146,7 @@ def main(argv=None):
     # -----------------------------------------------------
     try:
         # 로컬 전용 모드는 루프백, 기본 모드는 모든 IPv4 인터페이스에 바인딩합니다.
-        server = build_server(Settings(project), host="127.0.0.1" if args.local_only else "0.0.0.0", port=args.port, username=username, password=password)
+        server = build_server(Settings(project), host="127.0.0.1" if args.local_only else "0.0.0.0", port=args.port, username=username, password=password, read_only=args.read_only)
     except (OSError, ValueError) as exc:
         parser.error(f"서버 실행 실패: {exc}. 포트 사용 중이면 --port 8001로 실행하세요.")
     url = f"http://127.0.0.1:{args.port}"

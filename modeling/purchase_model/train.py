@@ -1,6 +1,6 @@
 """구매 예측 모델 학습·저장 CLI
 
-python -m purchase_model.train --as-of 2020-09-23 [--complete-through 2020-09-22] [--parquet-dir 폴더] [--out 폴더]
+python -m modeling.purchase_model.train --as-of 2020-09-23 [--complete-through 2020-09-22] [--parquet-dir 폴더] [--out 폴더]
 종료 코드: 0 학습·저장 완료, 1 실패
 λ·종료 기준은 코드 상수(model.LAMBDA, DEC_TOL, MAX_ITER)로 고정하며 CLI에서 바꾸지 않는다.
 """
@@ -10,20 +10,18 @@ import sys
 import time
 from pathlib import Path
 
-from purchase_model.data import connect_parquet, connect_team
-from purchase_model.errors import TargetingError
-from purchase_model.model import MODELS_DIR, save_model, train_model
+from modeling.purchase_model.data import connect_hm, connect_parquet
+from modeling.purchase_model.errors import TargetingError
+from modeling.purchase_model.model import MODELS_DIR, save_model, train_model
 
 EXIT_OK, EXIT_FAILED = 0, 1
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m purchase_model.train", description="기준일별 구매 예측 모델 학습·저장")
+    parser = argparse.ArgumentParser(prog="python -m modeling.purchase_model.train", description="기준일별 구매 예측 모델 학습·저장")
     parser.add_argument("--as-of", required=True, help="학습 as_of YYYY-MM-DD (예측 시작일, 학습은 전날까지의 거래)")
     parser.add_argument("--complete-through", default=None, help="구매 기록이 완전한 마지막 날 (기본: 마지막 거래일)")
-    src = parser.add_mutually_exclusive_group(required=True)
-    src.add_argument("--parquet-dir", help="transactions.parquet, articles.parquet가 있는 폴더")
-    src.add_argument("--team-repo", help="팀 저장소 루트 (common.db_client 연결 사용)")
+    parser.add_argument("--parquet-dir", default=None, help="지정하면 팀 연결 대신 이 폴더의 Parquet을 읽음")
     parser.add_argument("--out", default=str(MODELS_DIR), help=f"구매 예측 모델 저장 루트 (기본: {MODELS_DIR})")
     parser.add_argument("--report", default=None, help="실행 결과 JSON을 저장할 경로")
     args = parser.parse_args(argv)
@@ -32,7 +30,7 @@ def main(argv=None) -> int:
     t0 = time.perf_counter()
     code = EXIT_FAILED
     try:
-        data = connect_parquet(args.parquet_dir) if args.parquet_dir else connect_team(args.team_repo)
+        data = connect_parquet(args.parquet_dir) if args.parquet_dir else connect_hm()
         with data:
             model = train_model(data, args.as_of, args.complete_through)
         path = save_model(model, args.out)

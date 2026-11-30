@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -59,14 +58,12 @@ def _wrap(con, source: str) -> HMData:
     return HMData(con, source, start, end)
 
 
-def connect_team(repo_root) -> HMData:
-    """팀 저장소의 common.db_client 연결(읽기 전용)을 사용. repo_root = 팀 저장소 루트 폴더"""
-    root = str(Path(repo_root).resolve())
-    if root not in sys.path:
-        sys.path.insert(0, root)
+def connect_hm() -> HMData:
     from common.db_client import get_analysis_connection
+    from common.data_sources import get_source
 
-    return _wrap(get_analysis_connection(), f"team:{Path(root).as_posix()}")
+    source = get_source("hm")
+    return _wrap(get_analysis_connection(), f"team:{Path(source.path).as_posix() if source else 'hm'}")
 
 
 def from_connection(con, source: str = "external") -> HMData:
