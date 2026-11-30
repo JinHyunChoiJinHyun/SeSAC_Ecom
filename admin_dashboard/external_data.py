@@ -203,7 +203,9 @@ class ExternalDataManager:
                 code = re.search(r"exit code (-?\d+)", rest)
                 if code:
                     if current:
-                        current.update(end=when, exit_code=int(code.group(1)))
+                        # 'exit code' 줄이 있으면 끝난 실행입니다. 다른 PC의 날짜 형식이라 시각을 못 읽어도
+                        # 실행 중으로 남지 않도록 시작 시각(없으면 지금)을 종료 시각으로 씁니다.
+                        current.update(end=when or current["start"] or _now(), exit_code=int(code.group(1)))
                         current = None
                     continue
                 key = SCRIPT_KEY.get(rest.split()[0]) if rest else None

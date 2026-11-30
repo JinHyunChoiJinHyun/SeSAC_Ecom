@@ -16,13 +16,23 @@ call :step naver_keyword_trend.py
 call :step youtube_keyword_candidates.py
 call :step musinsa_crawler.py
 
-echo ===== [%date% %time%] done, failed=%FAILED% >> "%LOG%"
+call :now
+echo ===== [%NOW%] done, failed=%FAILED% >> "%LOG%"
 exit /b %FAILED%
 
 :step
-echo ===== [%date% %time%] %~1 >> "%LOG%"
+call :now
+echo ===== [%NOW%] %~1 >> "%LOG%"
 "%PY%" -X utf8 %~1 >> "%LOG%" 2>&1
 set "RC=%errorlevel%"
-echo ===== [%date% %time%] %~1 exit code %RC% >> "%LOG%"
-if not "%RC%"=="0" set "FAILED=1"
+call :now
+echo ===== [%NOW%] %~1 exit code %RC% >> "%LOG%"
+REM exit code 75 = skipped because the same collector is already running (not a failure)
+if not "%RC%"=="0" if not "%RC%"=="75" set "FAILED=1"
+exit /b 0
+
+:now
+REM Log timestamp in a fixed format (yyyy-MM-dd HH:mm:ss) regardless of the Windows date settings.
+REM %date% %time% differ per PC locale, and the admin dashboard reads these lines.
+for /f "delims=" %%t in ('powershell -NoProfile -Command "Get-Date -Format \"yyyy-MM-dd HH:mm:ss\""') do set "NOW=%%t"
 exit /b 0
