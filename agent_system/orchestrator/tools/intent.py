@@ -72,9 +72,9 @@ class IntentDecision(BaseModel):
         description="analysis 요청이 직전 분석을 이어받는 후속 요청이면 true",
     )
 
+    # 기본값 없음(필수): 관리자 대시보드 판단 근거에 표시되므로 비워 두지 않게 합니다.
     reason: str = Field(
-        default="",
-        description="판단 이유 한 문장",
+        description="이 intent로 판단한 이유 한 문장 (필수, 비워 두지 말 것)",
     )
 
 

@@ -21,11 +21,16 @@ from pathlib import Path
 def _office_executable() -> str:
     custom = os.getenv("CART_SIGNAL_OFFICE_BIN", "").strip()
     paths = [custom] if custom else []
-    paths += ["/Applications/LibreOffice.app/Contents/MacOS/soffice", "soffice", "libreoffice"]
+    paths += ["/Applications/LibreOffice.app/Contents/MacOS/soffice",
+              # Windows 기본 설치 경로 (설치 프로그램이 PATH에 추가하지 않음)
+              r"C:\Program Files\LibreOffice\program\soffice.exe",
+              r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+              "soffice", "libreoffice"]
     for item in paths:
         if item and (Path(item).is_file() or shutil.which(item)):
             return item
-    raise RuntimeError("LibreOffice가 필요합니다. macOS: brew install --cask libreoffice")
+    raise RuntimeError("LibreOffice가 필요합니다. macOS: brew install --cask libreoffice / "
+                       "Windows: winget install TheDocumentFoundation.LibreOffice")
 
 
 
@@ -178,16 +183,19 @@ def _run_office(executable: str, prepared: Path, out_dir: Path, profile: str) ->
         f"-env:UserInstallation={Path(profile).as_uri()}",
         "--headless", "--convert-to", "pdf:writer_pdf_Export", "--outdir", str(out_dir), str(prepared),
     ]
-    proc = subprocess.run(command, capture_output=True, text=True, timeout=OFFICE_TIMEOUT_SEC, check=False,
-                          env=_office_env(profile))
+    # LibreOffice 출력은 UTF-8입니다. text=True는 Windows에서 cp949로 읽다가
+    # 한글 파일 이름(예: 마케터_수정본.docx)에서 실패하고 stdout이 None이 되므로 인코딩을 지정합니다.
+    proc = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=OFFICE_TIMEOUT_SEC, check=False, env=_office_env(profile))
+    stdout, stderr = proc.stdout or "", proc.stderr or ""
     print(
         f"[PDF 변환] 종료 코드={proc.returncode}, "
-        f"stdout={proc.stdout[:500]!r}, stderr={proc.stderr[:500]!r}",
+        f"stdout={stdout[:500]!r}, stderr={stderr[:500]!r}",
         flush=True,
     )
     pdf = out_dir / (prepared.stem + ".pdf")
     if proc.returncode != 0 or not pdf.is_file() or pdf.read_bytes()[:4] != b"%PDF":
-        raise RuntimeError("PDF 변환 실패: " + (proc.stderr or proc.stdout or "출력 파일 없음")[:250])
+        raise RuntimeError("PDF 변환 실패: " + (stderr or stdout or "출력 파일 없음")[:250])
     return pdf
 
 
