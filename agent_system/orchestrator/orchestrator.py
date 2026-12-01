@@ -75,6 +75,22 @@ def _rule(reason: str) -> None:
     _TURN_LOG.rule = reason
 
 
+def _stage_title(run: dict, campaign: dict) -> str:
+    """진행 중인 기획전 단계 이름(단계 번호·안내문 제외). 진행 중이 아니면 빈 문자열."""
+    if not run or run.get("status") in ("done", "cancelled", None):
+        return ""
+    try:
+        # 페이지 승인 이후(고객 타깃·문구 단계)는 상태 문구가 곧 단계 이름입니다.
+        if (run.get("page_preview") or {}).get("status") == "approved":
+            text = workflow.run_status_text(run, campaign) or ""
+            if text and " — " not in text and "단계" not in text:
+                return text[:60]
+        _wf, _stage, step = workflow.current_step(run)
+        return str(getattr(step, "title", "") or "")[:60]
+    except Exception:
+        return ""
+
+
 def _agent_ran(*names: str) -> None:
     """규칙 처리 경로에서 특화 Agent 기능을 직접 호출할 때 실행 기록을 남깁니다(관리자 대시보드 실행 흐름)."""
     for name in names:
@@ -876,7 +892,11 @@ def _orchestrator_turn(state) -> dict:
         updates = normalize_updates(getattr(decision, "updates", []) or [])
         workflow_name = str(getattr(decision, "workflow", "") or "").strip()
     except Exception as exc:
-        # 대화 판단에 실패해도 요청은 원문 그대로 처리합니다.
+        # 선택한 모델을 외부 사정(장애·한도·인증)으로 쓸 수 없으면 원문으로 진행하지 않고 멈춥니다.
+        # (Slack에 경고와 모델 변경 버튼을 보냅니다: slack_bot.py)
+        from env.model_health import raise_if_unavailable
+        raise_if_unavailable(exc)
+        # 그 밖의 판단 실패는 요청을 원문 그대로 처리합니다.
         print(f"[대화 판단 오류] {exc!r} → 원문으로 분석 진행")
         intent_name, reply, standalone, is_followup, updates = "analysis", "", question, False, {}
         workflow_name = ""
@@ -896,6 +916,11 @@ def _orchestrator_turn(state) -> dict:
         intent_name = "analysis"
 
     reason = str(reason or "").strip() or INTENT_DEFAULT_REASONS.get(intent_name, "")
+    if intent_name in ("workflow", "decision"):
+        # 기획전 진행 중 턴은 LLM 이유가 비거나 일반적이어도 어느 단계의 입력인지 함께 남깁니다(관리자 대시보드).
+        _stage = _stage_title(run, campaign)
+        if _stage and _stage not in reason:
+            reason = f"{reason} · 진행 중 단계: {_stage}"
     print(f"intent = {intent_name} / reason = {reason}")
     _TURN_LOG.intent_logged = True
     from agent_system.common_tools.decision_log import note as _note_decision

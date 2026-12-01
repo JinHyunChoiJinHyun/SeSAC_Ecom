@@ -952,6 +952,45 @@ class SlackBridge:
     # 종료로 중단된 요청 안내
     # =====================================================
 
+    def _notify_model_unavailable(self, client, event, status_ts, exc):
+        """모델 사용 불가 경고와 다른 모델로 바꿀지 묻는 버튼을 보냅니다."""
+        import json as _json
+        from env.model_health import ModelUnavailableError, alternatives, classify
+        from env.model_settings import MODEL_OPTIONS, get_request_config
+        if isinstance(exc, ModelUnavailableError) or isinstance(exc.__cause__, ModelUnavailableError):
+            err = exc if isinstance(exc, ModelUnavailableError) else exc.__cause__
+            provider, model, reason = err.provider, err.model, err.reason
+        else:
+            config = get_request_config()
+            provider, model, reason = config.provider, config.model, classify(exc) or "모델 사용 불가"
+        label = (MODEL_OPTIONS.get(provider) or {}).get("label", provider)
+        options = alternatives(provider)
+        text = (f"⚠️ 지금 선택된 LLM 모델({label} · {model})을 사용할 수 없어 요청을 진행하지 않았습니다.\n"
+                f"사유: {reason}\n")
+        text += ("다른 모델로 바꾸시겠어요? 바꾼 뒤 같은 요청을 다시 보내 주세요. 진행 중이던 기획전 단계는 그대로 유지됩니다."
+                 if options else "API 키가 설정된 다른 모델이 없습니다. 잠시 후 다시 시도하거나 관리자 대시보드에서 모델·API 키를 확인해 주세요.")
+        user = event.get("user", "")
+        buttons = [{"type": "button", "text": {"type": "plain_text", "text": f"{o['label']}로 변경"},
+                    "action_id": f"cartmodel_switch_{o['provider']}",
+                    "value": _json.dumps({"provider": o["provider"], "model": o["model"], "user": user})}
+                   for o in options]
+        if options:
+            buttons.append({"type": "button", "text": {"type": "plain_text", "text": "지금 모델 유지"},
+                            "action_id": "cartmodel_keep", "value": _json.dumps({"user": user})})
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
+        if buttons:
+            blocks.append({"type": "actions", "elements": buttons})
+        try:
+            if status_ts:
+                client.chat_update(channel=event["channel"], ts=status_ts, text=text, blocks=blocks)
+            else:
+                client.chat_postMessage(channel=event["channel"], thread_ts=event.get("thread_ts"),
+                                        text=text, blocks=blocks)
+            return True
+        except Exception as post_exc:
+            LOGGER.error("모델 경고 전송 실패 (%s)", type(post_exc).__name__)
+            return self._notify(client, event, text)
+
     def _notify_shutdown(self, client, event, status_ts):
         """중단된 요청에 종료 사실을 안내합니다."""
         if not self._set_status(client, event, status_ts, STATUS_SHUTDOWN):
@@ -1071,6 +1110,13 @@ class SlackBridge:
             # 예외 없이 오류 State가 반환된 경우도 실패로 처리합니다.
             # 단, 출처 일시 사용 불가처럼 사용자에게 안내할 오류는 답변으로 전달합니다.
             if result.get("error") and not _is_user_facing_error(result):
+                from env.model_health import classify_text, raise_if_unavailable
+                if classify_text(result["error"]):
+                    # 하위 단계가 모델 오류를 결과로만 남긴 경우도 모델 사용 불가로 처리합니다.
+                    try:
+                        raise RuntimeError(result["error"])
+                    except RuntimeError as model_exc:
+                        raise_if_unavailable(model_exc)
                 raise RuntimeError(result["error"])
 
             # 최종 답변이 실제로 생성되었는지 확인합니다.
@@ -1078,6 +1124,17 @@ class SlackBridge:
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("최종 답변이 없습니다.")
         except Exception as exc:
+            # 선택한 LLM 모델을 쓸 수 없으면 일반 실패 안내 대신 경고 + 모델 변경 버튼을 보냅니다.
+            from env.model_health import classify as _model_unavailable
+            if _model_unavailable(exc):
+                LOGGER.error("LLM 모델 사용 불가로 요청 중단 (%s)", exc)
+                notified = self._notify_model_unavailable(client, event, status_ts, exc)
+                self._record_result(
+                    event, "failed", "not_attempted",
+                    failure_notice_status="success" if notified else "failed",
+                    error_type="ModelUnavailable",
+                )
+                return
             LOGGER.exception(
                 "프로젝트 실행 실패 (%s)", type(exc).__name__,
             )
@@ -1569,6 +1626,7 @@ def main():
             allowed, reason = _session_switch_allowed(conversation_graph, _active_id)
             if not allowed:
                 return {"turn_type": "chitchat", "final_answer": reason, "completed_steps": []}
+            _left_notice = reason
             _new_id = _session_start(_base_id)
             _topic_reset(_base_id)
             if _session_current(_base_id) != _new_id:
@@ -1581,7 +1639,8 @@ def main():
             if not _start_payload:
                 return {
                     "turn_type": "chitchat",
-                    "final_answer": "새 기획전 분석을 시작했습니다. 이전 상품 선택·승인·고객 분석은 이번 분석에 적용되지 않습니다. 기획전 조건을 알려주시면 5개 대분류부터 비교하겠습니다. 기존 분석 이력과 DB는 보존됩니다.",
+                    "final_answer": "새 기획전 분석을 시작했습니다. 이전 상품 선택·승인·고객 분석은 이번 분석에 적용되지 않습니다. 기획전 조건을 알려주시면 5개 대분류부터 비교하겠습니다. 기존 분석 이력과 DB는 보존됩니다."
+                                    + (f"\n{_left_notice}" if _left_notice else ""),
                     "completed_steps": [],
                 }
             question = _start_payload
@@ -1642,7 +1701,9 @@ def main():
             _slack_reason("고객 선정 근거 다시 보기 요청")
             try: return replay(_target_run,_target_campaign,_active_id,event.get('user',''))
             except ValueError as exc: return {'turn_type':'chitchat','final_answer':str(exc),'completed_steps':[]}
-        if re.fullmatch(r'(?:최종본(?:으로)?\s*(?:만들어|변환해)|PDF\s*(?:로)?\s*변환해)(?:줘|주세요)[.!]?',str(question).strip(),re.I):
+        # 첨부 없이 'PDF로 완성/변환/만들어' 요청: 보고서 초안 수정 명령으로 오인하지 않고 Word 첨부를 안내한다.
+        if (re.fullmatch(r'(?:최종본(?:으로)?\s*(?:만들어|변환해)|PDF\s*(?:로)?\s*변환해)(?:줘|주세요)[.!]?',str(question).strip(),re.I)
+                or re.search(r'(?:PDF|피디에프|최종본)\s*(?:으로|로)?\s*(?:완성|변환|만들어)',str(question),re.I)):
             _slack_reason("PDF 변환 요청 → 수정한 Word 파일 첨부 필요 안내")
             return {'turn_type':'chitchat','final_answer':'수정한 Word 파일을 첨부해 주세요. 첨부한 파일을 PDF로 변환합니다.','completed_steps':[]}
         from agent_system.orchestrator.tools import audience_scope_r426 as audience426
@@ -2132,6 +2193,53 @@ def main():
                     else:
                         bridge._record_result({'channel': channel}, 'completed', **details)
             bridge.executor.submit(_logged_job)
+
+        @app.action(re.compile("^cartmodel_"))
+        def handle_model_button(ack, body, client):
+            """모델 사용 불가 경고의 '다른 모델로 변경' / '지금 모델 유지' 버튼."""
+            ack()
+            import json as _json
+            from env.logger import request_log
+            from env.model_settings import MODEL_OPTIONS, ModelSettingsError, get_store
+            from agent_system.common_tools.decision_log import log_decision
+            action = (body.get("actions") or [{}])[0]
+            channel = (body.get("channel") or {}).get("id") or (body.get("container") or {}).get("channel_id") or ""
+            message_ts = (body.get("message") or {}).get("ts") or (body.get("container") or {}).get("message_ts")
+            clicked = (body.get("user") or {}).get("id", "")
+            try:
+                value = _json.loads(action.get("value") or "{}")
+            except ValueError:
+                value = {}
+            if value.get("user") and value["user"] != clicked:
+                try:
+                    client.chat_postEphemeral(channel=channel, user=clicked, text="이 버튼은 요청한 사용자만 누를 수 있습니다.")
+                except Exception:
+                    pass
+                return
+            keep = action.get("action_id") == "cartmodel_keep"
+            label = (MODEL_OPTIONS.get(value.get("provider", "")) or {}).get("label", value.get("provider", ""))
+            with request_log("[버튼] 모델 " + ("유지" if keep else f"변경 · {label}")):
+                if keep:
+                    log_decision("button", "모델 사용 불가 경고에서 현재 모델 유지 선택")
+                    text = "현재 모델을 유지합니다. 제공 업체가 복구된 뒤 같은 요청을 다시 보내 주세요."
+                else:
+                    try:
+                        get_store().apply({"provider": value.get("provider"), "model": value.get("model")})
+                        log_decision("button", f"모델 사용 불가 경고에서 모델 변경 선택: {label} ({value.get('model')})")
+                        text = (f"✅ LLM 모델을 {label}({value.get('model')})로 바꿨습니다. "
+                                "방금 보낸 요청을 다시 보내 주세요. 진행 중이던 기획전 단계는 그대로 이어집니다.")
+                    except ModelSettingsError as exc:
+                        log_decision("button", f"모델 변경 실패: {exc}")
+                        text = f"⚠️ 모델을 바꾸지 못했습니다: {exc}"
+                try:
+                    client.chat_update(channel=channel, ts=message_ts, text=text, blocks=[])
+                except Exception as exc:
+                    LOGGER.error("모델 변경 결과 표시 실패 (%s)", type(exc).__name__)
+                    try:
+                        client.chat_postMessage(channel=channel, text=text)
+                    except Exception:
+                        pass
+                bridge._record_result({"channel": channel}, "completed", answer=text)
 
         @app.action(re.compile("^carttopic_"))
         def handle_topic_button(ack, body, client):

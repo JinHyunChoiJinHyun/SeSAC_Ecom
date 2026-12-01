@@ -46,18 +46,26 @@ def start(base_thread_id: str) -> str:
 
 
 def switch_allowed(graph, thread_id: str) -> tuple[bool, str]:
-    """승인·워크플로 진행 중 새 세션 전환을 차단합니다."""
+    """'새 분석 시작' 전환 가능 여부와 안내문.
+
+    진행 중이던 기획전·승인 대기가 있어도 새 세션으로 넘어갑니다(이전 세션은 삭제하지 않고 그대로 보관).
+    이전 세션의 버튼은 세션 검사(approval_session_guard)로 막혀 새 분석에 간섭하지 않습니다.
+    반환: (허용 여부, 이전 세션에 남겨 둔 내용 안내 — 없으면 '').
+    """
     try:
         snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
     except Exception:
         return False, "기존 대화 상태를 확인하지 못해 새 세션을 시작하지 않았습니다."
-    if getattr(snapshot, "interrupts", ()) or any(getattr(t, "interrupts", ()) for t in getattr(snapshot, "tasks", ())):
-        return False, "승인 대기 중입니다. 승인·반려·취소를 먼저 처리해 주세요."
+    left = []
+    if (getattr(snapshot, "interrupts", ()) or any(getattr(t, "interrupts", ()) for t in getattr(snapshot, "tasks", ()))
+            or (dict(getattr(snapshot, "values", {}) or {})).get("pending_approval")):
+        left.append("승인 대기 중이던 요청")
     values = dict(getattr(snapshot, "values", {}) or {})
-    if values.get("pending_approval"):
-        return False, "승인 대기 중입니다. 승인·반려·취소를 먼저 처리해 주세요."
     run = values.get("workflow_run") or {}
     status = run.get("status", "") if isinstance(run, dict) else ""
     if status in {"running", "waiting_input", "waiting_approval", "paused", "blocked"}:
-        return False, "진행 중인 기획전 워크플로가 있습니다. 먼저 완료하거나 취소해 주세요."
-    return True, ""
+        left.append("진행 중이던 기획전")
+    if not left:
+        return True, ""
+    return True, (f"이전 분석의 {'·'.join(left)}은(는) 삭제하지 않고 그대로 보관했으며, 새 분석에는 이어지지 않습니다. "
+                  "이전 메시지의 버튼은 더 이상 동작하지 않습니다.")
