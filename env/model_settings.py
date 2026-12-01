@@ -59,7 +59,12 @@ def environment_value(name, project=PROJECT_ROOT):
     """기존 환경변수를 우선하고 지정 프로젝트의 .env를 읽습니다. 값은 공개하지 않습니다."""
     if name in os.environ:
         return os.environ[name]
-    return dotenv_values(Path(project) / "env" / ".env").get(name) or ""
+    # .env는 프로젝트 루트(WORKS 바로 아래)로 옮겼습니다. 예전 위치(env/.env)도 남아 있으면 읽습니다.
+    for path in (Path(project) / ".env", Path(project) / "env" / ".env"):
+        value = dotenv_values(path).get(name) if path.is_file() else None
+        if value:
+            return value
+    return ""
 
 
 def require_api_key(config, project=PROJECT_ROOT):
@@ -76,7 +81,7 @@ class ModelSettingsStore:
 
     def __init__(self, project=PROJECT_ROOT):
         self.project = Path(project).resolve()
-        self.path = self.project / "runtime" / "llm_settings.json"
+        self.path = self.project / "admin_dashboard" / "runtime" / "llm_settings.json"
         self.lock = RLock()
         self._last_good = None
         self._seen_file = False
@@ -135,9 +140,13 @@ class ModelSettingsStore:
             return config
 
     def public_status(self):
-        current = self.current()
+        # 설정 파일이 잘못돼도 관리자 화면에서 다시 고를 수 있도록 선택지는 항상 돌려줍니다.
+        try:
+            current = self.current().public()
+        except ModelSettingsError:
+            current = None
         return {
-            "current": current.public(), "warning": self.warning,
+            "current": current, "warning": self.warning,
             "options": [
                 {"provider": provider, "model": option["model"], "label": option["label"],
                  "available": bool(environment_value(option["key_env"], self.project).strip())}
