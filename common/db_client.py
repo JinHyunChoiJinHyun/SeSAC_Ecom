@@ -35,6 +35,7 @@ from pathlib import Path
 import duckdb
 
 from common.data_sources import get_sources
+from common.sql_log import wrap as _log_sql_connection
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +172,8 @@ def open_duckdb_connection():
             client.close()
         raise
 
-    return client, skipped
+    # 준비 명령(ATTACH·SET) 이후 Agent가 실행하는 SQL만 관리자 대시보드용으로 기록합니다.
+    return _log_sql_connection(client), skipped
 
 
 def get_analysis_connection():
@@ -219,7 +221,8 @@ def get_duckdb_connection(read_only=True):
         logger.exception("모델링 DuckDB 연결 실패: %s (read_only=%s)", db_path, read_only)
         raise
 
-    return client
+    # 조회 연결만 SQL을 기록합니다(모델 학습·적재용 쓰기 연결은 기록하지 않음).
+    return _log_sql_connection(client) if read_only else client
 
 
 def open_local_external_connection(path: Path):
@@ -231,4 +234,4 @@ def open_local_external_connection(path: Path):
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"외부 DuckDB 파일이 없습니다: {path}")
-    return duckdb.connect(str(path), read_only=True)
+    return _log_sql_connection(duckdb.connect(str(path), read_only=True))
