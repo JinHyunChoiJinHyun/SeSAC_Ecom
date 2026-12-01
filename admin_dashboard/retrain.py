@@ -109,7 +109,7 @@ def _tail(path: Path, lines: int = 20) -> list[str]:
 
 
 class RetrainManager:
-    def __init__(self, project, models_dir=None, runtime_dir=None, python=None, parquet_dir=None, check_top_k=None):
+    def __init__(self, project, models_dir=None, runtime_dir=None, python=None, parquet_dir=None, check_top_k=None, recover=True):
         self.project = Path(project).resolve()
         self.models_dir = Path(models_dir or self.project / "modeling" / "purchase_model" / "models").resolve()
         self.staging = self.models_dir / ".staging"
@@ -123,7 +123,7 @@ class RetrainManager:
         self._job = _read_json(self.runtime / "state.json")
         # 서버가 학습·점검 중에 꺼졌다면 그 작업은 이어 갈 수 없으므로 실패로 정리합니다.
         # 남아 있는 학습·점검 프로세스를 먼저 종료해야 대기 폴더를 지운 뒤 다시 만들지 않습니다.
-        if self._job and self._job.get("status") in {"training", "checking"}:
+        if recover and self._job and self._job.get("status") in {"training", "checking"}:
             killed = _kill_orphan(self._job.get("pid"))
             note = " 남아 있던 학습·점검 프로세스를 종료했습니다." if killed else ""
             self._finish("failed", error="대시보드 서버가 다시 시작돼 작업이 중단됐습니다." + note, cleanup=True)

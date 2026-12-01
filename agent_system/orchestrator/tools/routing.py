@@ -121,6 +121,9 @@ def route_request(
         return RouteDecision(route=route, reason=decision.reason)
 
     except Exception as exc:
+        # 모델을 쓸 수 없는 경우는 기본 Agent로 넘기지 않고 멈춥니다(같은 모델이라 어차피 실패).
+        from env.model_health import raise_if_unavailable
+        raise_if_unavailable(exc)
         # 4. 실패해도 기본 Agent로 분석은 계속합니다.
         return RouteDecision(
             route=default.name,

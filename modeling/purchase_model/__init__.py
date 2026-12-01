@@ -32,3 +32,8 @@ from .model import (
     train_model,
 )
 from .taste import target_from_article, taste_scores
+
+
+def connect_team(repo_root=None):
+    """이전 이름 호환용(evaluation_metrics 등). 팀원 변경으로 connect_hm()을 사용합니다."""
+    return connect_hm()

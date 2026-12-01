@@ -34,7 +34,7 @@ def date_context():
 # 인증 설정 및 HTTP 서버 생성
 # =========================================================
 
-def build_server(settings: Settings, host="127.0.0.1", port=8000, username="", password=""):
+def build_server(settings: Settings, host="127.0.0.1", port=8000, username="", password="", read_only=False):
     """인증 설정을 검증하고 요청별 핸들러를 사용하는 HTTP 서버를 생성합니다."""
     # 계정 일부만 설정하거나 외부 접속에 인증이 없으면 시작하지 않습니다.
     if bool(username) != bool(password):
@@ -129,6 +129,8 @@ def build_server(settings: Settings, host="127.0.0.1", port=8000, username="", p
             """관리자 접근 권한과 출처 헤더를 확인한 JSON 요청으로 모델 설정 변경·재학습 작업을 처리합니다."""
             if not self.authorized():
                 return self.error(401, "관리자 인증이 필요합니다.")
+            if read_only:
+                return self.error(403, "시연용 읽기 전용 모드입니다. 설정 변경·재학습·수집은 차단됩니다.")
             path = urlsplit(self.path).path
             if path not in post_routes:
                 return self.error(404, "페이지를 찾지 못했습니다.")
@@ -173,7 +175,8 @@ def build_server(settings: Settings, host="127.0.0.1", port=8000, username="", p
                 try:
                     return self.send_data(json.dumps(model_store.public_status(), ensure_ascii=False))
                 except ModelSettingsError as exc:
-                    return self.error(503, str(exc))
+                    from env.model_settings import MODEL_OPTIONS, environment_value
+                    return self.send_data(json.dumps({"current": None, "warning": str(exc), "options": [{"provider": p, "model": v["model"], "label": v["label"], "available": bool(environment_value(v["key_env"], settings.project).strip())} for p, v in MODEL_OPTIONS.items()]}, ensure_ascii=False))
             if path == "/api/retrain/status":
                 return self.send_data(json.dumps(retrain.status(), ensure_ascii=False, default=str))
             if path == "/api/retrain/history":

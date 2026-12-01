@@ -110,7 +110,7 @@ class ExternalDataManager:
         self.root = self.project / "external_data"
         self.data = self.project / "database"   # 수집기 저장 위치 = 에이전트가 읽는 위치
         self.logs = self.project / "logs" / "external_data"
-        self.state_file = Path(__file__).resolve().parent / "runtime" / "external" / "manual_runs.json"
+        self.state_file = self.project / "admin_dashboard" / "runtime" / "external" / "manual_runs.json"
         self.python = python or sys.executable
         self._lock = threading.Lock()
         self._jobs: dict[str, dict] = {}
@@ -252,31 +252,103 @@ class ExternalDataManager:
         self._cache[key] = (stamp, value)
         return value
 
+    def _db_rows(self, dataset: str, table: str) -> list[dict]:
+        """수집 CSV가 없을 때 기존 분석 DuckDB를 읽기 전용으로 조회한다."""
+        allowed = {"naver": {"naver_trend"}, "youtube": {"youtube_candidate"},
+                   "musinsa": {"musinsa_ranking", "musinsa_add_info", "musinsa_review"}}
+        if table not in allowed.get(dataset, set()):
+            raise ValueError("허용되지 않은 테이블")
+        from env.model_settings import environment_value
+        override = environment_value(f"CART_SIGNAL_{dataset.upper()}_DB", self.project).strip()
+        path = Path(override).expanduser() if override else self.data / f"{dataset}.duckdb"
+        if not path.is_absolute():
+            path = self.project / path
+        if not path.is_file():
+            return []
+        def compute():
+            try:
+                import duckdb
+                with duckdb.connect(str(path), read_only=True) as con:
+                    cursor = con.execute(f"SELECT * FROM {table}")
+                    cols = [col[0] for col in cursor.description]
+                    return [dict(zip(cols, row)) for row in cursor.fetchall()]
+            except Exception as exc:
+                # 누락 라이브러리·잠긴 DB·스키마 오류를 성공으로 처리하지 않는다.
+                raise ExternalError(503, f"기존 {dataset} DuckDB 조회 실패 ({type(exc).__name__})") from None
+        return self._cached(f"db:{dataset}:{table}", [path], compute)
+
+    @staticmethod
+    def _db_date(rows: list[dict]) -> str | None:
+        dates = []
+        for row in rows:
+            value = row.get("collected_at") or row.get("collected_date")
+            try:
+                dates.append(date.fromisoformat(str(value)[:10]).isoformat())
+            except (ValueError, TypeError):
+                pass
+        return max(dates, default=None)
+
+    def _db_summary(self, key: str) -> dict:
+        source = [["표시 출처", "DuckDB (기존 적재본)"]]
+        if key == "naver":
+            rows = self._db_rows("naver", "naver_trend")
+            dates = sorted({str(r["period"])[:10] for r in rows})
+            facts = [["데이터 기간", f"{dates[0]} ~ {dates[-1]}" if dates else "—"],
+                     ["키워드", str(len({r["keyword"] for r in rows}))], ["행 수(일)", str(len(dates))]]
+        elif key == "youtube_candidates":
+            rows = self._db_rows("youtube", "youtube_candidate")
+            facts = [["키워드 후보", str(len(rows))]]
+        else:
+            rows = self._db_rows("musinsa", "musinsa_ranking")
+            reviews = self._db_rows("musinsa", "musinsa_review") if rows else []
+            facts = [["랭킹 상품", str(len(rows))], ["리뷰", str(len(reviews))]]
+        return {"exists": bool(rows), "collected": self._db_date(rows), "facts": source + facts} if rows else {"exists": False}
+
+    def _naver_path(self) -> Path:
+        folder = self.data / "naver"
+        return next((p for p in (folder / "keyword_trend.csv", folder / "shopping_daily.csv") if p.is_file()), folder / "keyword_trend.csv")
+
+    def _views_path(self) -> Path:
+        folder = self.data / "youtube"
+        return next((p for p in (folder / "keyword_views" / "keyword_views.csv", folder / "keyword_views.csv") if p.is_file()), folder / "keyword_views" / "keyword_views.csv")
+
+    def _info_path(self, folder: Path) -> Path:
+        return next((p for p in (folder / "product_info.csv", folder / "add_info.csv") if p.is_file()), folder / "product_info.csv")
+
+    def _musinsa_date(self, folder: Path) -> str:
+        if re.fullmatch(r"\d{8}", folder.name):
+            return f"{folder.name[:4]}-{folder.name[4:6]}-{folder.name[6:]}"
+        return datetime.fromtimestamp((folder / "ranking.csv").stat().st_mtime, KST).date().isoformat()
+
     def _latest_candidates(self) -> Path | None:
         files = sorted((self.data / "youtube" / "keyword_candidates").glob("keyword_candidates_*.csv"))
-        return files[-1] if files else None
+        return files[-1] if files else next(iter(sorted((self.data / "youtube").glob("keyword_candidates_*.csv"), reverse=True)), None)
 
     def _musinsa_dirs(self) -> list[Path]:
         return sorted(d for d in (self.data / "musinsa").glob("*") if d.is_dir() and re.fullmatch(r"\d{8}", d.name))
 
     def _latest_musinsa(self) -> Path | None:
-        """끝까지 수집을 마친(_complete.json이 있는) 폴더 중 최신. 완료 표시가 있는 폴더가 하나도 없으면
-        (완료 표시 도입 전 수집) 가장 최근 폴더를 씁니다."""
+        """완료 표시가 있는 최신 폴더 또는 기존 기본 폴더 CSV만 사용합니다."""
         dirs = self._musinsa_dirs()
         complete = [d for d in dirs if (d / "_complete.json").is_file()]
-        return (complete or dirs or [None])[-1]
+        legacy = self.data / "musinsa"
+        if complete:
+            return complete[-1]
+        if (legacy / "ranking.csv").is_file():
+            return legacy
+        return None
 
     def _musinsa_incomplete_after(self, folder: Path) -> Path | None:
         """보여 주는 폴더보다 새로 생긴 미완성(수집 중·일부 실패) 폴더"""
-        newer = [d for d in self._musinsa_dirs() if d.name > folder.name and not (d / "_complete.json").is_file()]
+        newer = [d for d in self._musinsa_dirs() if (not re.fullmatch(r"\d{8}", folder.name) or d.name > folder.name) and not (d / "_complete.json").is_file()]
         return newer[-1] if newer else None
 
     def data_summary(self, key: str) -> dict:
         """수집기별 최신 데이터: 수집일(collected), 설명 문구(facts), 파일 존재 여부."""
         if key == "naver":
-            path = self.data / "naver" / "keyword_trend.csv"
+            path = self._naver_path()
             if not path.exists():
-                return {"exists": False}
+                return self._db_summary(key)
 
             def compute():
                 rows = _read_csv(path)
@@ -289,7 +361,7 @@ class ExternalDataManager:
         if key == "youtube_candidates":
             path = self._latest_candidates()
             if not path:
-                return {"exists": False}
+                return self._db_summary(key)
 
             def compute():
                 rows = _read_csv(path)
@@ -299,7 +371,7 @@ class ExternalDataManager:
                                   ["누적 파일", f"{len(list(path.parent.glob('keyword_candidates_*.csv')))}개"]]}
             return self._cached(key, [path], compute)
         if key == "youtube_views":
-            path = self.data / "youtube" / "keyword_views" / "keyword_views.csv"
+            path = self._views_path()
             if not path.exists():
                 return {"exists": False}
 
@@ -316,11 +388,11 @@ class ExternalDataManager:
         if key == "musinsa":
             folder = self._latest_musinsa()
             if not folder:
-                return {"exists": False}
-            files = [folder / f"{k}.csv" for k in ("ranking", "product_info", "review")]
+                return self._db_summary(key)
+            files = [folder / "ranking.csv", self._info_path(folder), folder / "review.csv"]
 
             def compute():
-                counts = {f.stem: (len(_read_csv(f)) if f.exists() else 0) for f in files}
+                counts = {k: (len(_read_csv(f)) if f.exists() else 0) for k, f in zip(("ranking", "product_info", "review"), files)}
                 n = folder.name
                 facts = [["랭킹 상품", f"{counts['ranking']:,}개"], ["리뷰", f"{counts['review']:,}건"],
                          ["누적 수집", f"{len(self._musinsa_dirs())}주"]]
@@ -328,7 +400,7 @@ class ExternalDataManager:
                 if partial:
                     m = partial.name
                     facts.append(["미완성 수집", f"{m[:4]}-{m[4:6]}-{m[6:]} (수집 중이거나 일부 실패 · 표시하지 않음)"])
-                return {"exists": True, "collected": f"{n[:4]}-{n[4:6]}-{n[6:]}", "facts": facts}
+                return {"exists": True, "collected": self._musinsa_date(folder), "facts": facts}
             watched = files + [d / "_complete.json" for d in self._musinsa_dirs()] + self._musinsa_dirs()
             return self._cached(key, watched, compute)
         raise ExternalError(404, "수집기를 찾지 못했습니다.")
@@ -362,7 +434,7 @@ class ExternalDataManager:
                                     if last["source"] == "예약" else _tail(self.logs / last["log"], 8))
             try:
                 data = self.data_summary(key)
-            except (OSError, ValueError, KeyError, IndexError):
+            except (OSError, ValueError, KeyError, IndexError, ExternalError):
                 data = {"exists": False, "error": "데이터 파일을 읽지 못했습니다."}
             days_old = (today - date.fromisoformat(data["collected"])).days if data.get("collected") else None
             items.append({
@@ -451,9 +523,14 @@ class ExternalDataManager:
     # 그래프·미리보기 데이터
     # =========================================================
     def naver_series(self) -> dict:
-        path = self.data / "naver" / "keyword_trend.csv"
+        path = self._naver_path()
         if not path.exists():
-            return {"dates": [], "keywords": [], "series": {}}
+            rows = self._db_rows("naver", "naver_trend")
+            dates = sorted({str(r["period"])[:10] for r in rows})
+            keywords = sorted({str(r["keyword"]) for r in rows})
+            cell = {(str(r["period"])[:10], str(r["keyword"])): _num(r["ratio"]) for r in rows}
+            return {"dates": dates, "keywords": keywords,
+                    "series": {k: [cell.get((d, k)) for d in dates] for k in keywords}}
 
         def compute():
             rows = _read_csv(path)
@@ -463,7 +540,7 @@ class ExternalDataManager:
         return self._cached("naver_series", [path], compute)
 
     def views_series(self) -> dict:
-        path = self.data / "youtube" / "keyword_views" / "keyword_views.csv"
+        path = self._views_path()
         if not path.exists():
             return {"dates": [], "keywords": [], "series": {}, "videos": {}}
 
@@ -481,7 +558,12 @@ class ExternalDataManager:
     def candidates_top(self, limit: int = 20) -> dict:
         path = self._latest_candidates()
         if not path:
-            return {"date": None, "total": 0, "items": []}
+            rows = self._db_rows("youtube", "youtube_candidate")
+            rows = sorted(rows, key=lambda r: -(_num(r.get("channel_count"), int) or 0))
+            items = [{"category": r.get("category"), "keyword": r.get("keyword"),
+                      "channels": _num(r.get("channel_count"), int),
+                      "link": str(r.get("links") or "").split("|")[0].strip()} for r in rows[:limit]]
+            return {"date": self._db_date(rows), "file": "DuckDB (기존 적재본)", "total": len(rows), "items": items}
         rows = self._cached("candidates_rows", [path], lambda: _read_csv(path))
         items = [{"category": r["상품 카테고리"], "keyword": r["키워드"], "channels": _num(r["등장 채널 수"], int),
                   "link": (r["근거 링크"].split(" | ") or [""])[0]} for r in rows[:limit]]
@@ -490,38 +572,39 @@ class ExternalDataManager:
     def musinsa_ranking(self, category: str = "", limit: int = 20) -> dict:
         folder = self._latest_musinsa()
         if not folder:
-            return {"date": None, "categories": [], "items": []}
-        ranking, info = folder / "ranking.csv", folder / "product_info.csv"
-
-        def compute():
-            ranks = _read_csv(ranking) if ranking.exists() else []
-            infos = {r["item_id"]: r for r in _read_csv(info)} if info.exists() else {}
-            return ranks, infos
-        ranks, infos = self._cached("musinsa_rows", [ranking, info], compute)
+            ranks = self._db_rows("musinsa", "musinsa_ranking")
+            infos = {(r.get("category"), r["item_id"]): r for r in self._db_rows("musinsa", "musinsa_add_info")} if ranks else {}
+        else:
+            ranking, info = folder / "ranking.csv", self._info_path(folder)
+            def compute():
+                ranks = _read_csv(ranking) if ranking.exists() else []
+                infos = {(r.get("category"), r["item_id"]): r for r in _read_csv(info)} if info.exists() else {}
+                return ranks, infos
+            ranks, infos = self._cached("musinsa_rows", [ranking, info], compute)
         categories = list(dict.fromkeys(r["category"] for r in ranks))
         category = category if category in categories else (categories[0] if categories else "")
         # 순위를 읽을 수 없는 상품은 맨 아래로 보냅니다.
         rank = lambda r: _num(r["ranking"], int)
         rows = sorted((r for r in ranks if r["category"] == category), key=lambda r: (rank(r) is None, rank(r) or 0))[:limit]
         items = [{"ranking": rank(r), "brand": r["brand"], "name": r["name"], "price": _num(r["price"]),
-                  "discount_rate": _num(r["discount_rate"]), "product_gender": infos.get(r["item_id"], {}).get("product_gender") or "—",
-                  "rating": _num(infos.get(r["item_id"], {}).get("rating")), "review_count": _num(infos.get(r["item_id"], {}).get("review_count")),
+                  "discount_rate": _num(r["discount_rate"]), "product_gender": infos.get((r.get("category"), r["item_id"]), {}).get("product_gender") or infos.get((r.get("category"), r["item_id"]), {}).get("gender") or "—",
+                  "rating": _num(infos.get((r.get("category"), r["item_id"]), {}).get("rating")), "review_count": _num(infos.get((r.get("category"), r["item_id"]), {}).get("review_count")),
                   "url": f"https://www.musinsa.com/products/{r['item_id']}"} for r in rows]
-        return {"date": f"{folder.name[:4]}-{folder.name[4:6]}-{folder.name[6:]}", "categories": categories, "category": category, "items": items}
+        return {"date": self._musinsa_date(folder) if folder else self._db_date(ranks), "categories": categories, "category": category, "items": items}
 
     def download_path(self, dataset: str) -> Path:
         """내려받을 수 있는 CSV는 정해 둔 것만 고릅니다(경로를 입력으로 받지 않음)."""
         if dataset not in DOWNLOADS:
             raise ExternalError(404, "파일을 찾지 못했습니다.")
         if dataset == "naver":
-            path = self.data / "naver" / "keyword_trend.csv"
+            path = self._naver_path()
         elif dataset == "youtube_views":
-            path = self.data / "youtube" / "keyword_views" / "keyword_views.csv"
+            path = self._views_path()
         elif dataset == "youtube_candidates":
             path = self._latest_candidates()
         else:
             folder = self._latest_musinsa()
-            path = folder / f"{dataset.removeprefix('musinsa_')}.csv" if folder else None
+            path = (self._info_path(folder) if dataset == "musinsa_product_info" else folder / f"{dataset.removeprefix('musinsa_')}.csv") if folder else None
         if not path or not path.is_file():
             raise ExternalError(404, "파일이 아직 없습니다.")
         return path

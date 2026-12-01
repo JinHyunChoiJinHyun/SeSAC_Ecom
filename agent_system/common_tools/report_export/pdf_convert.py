@@ -21,16 +21,16 @@ from pathlib import Path
 def _office_executable() -> str:
     custom = os.getenv("CART_SIGNAL_OFFICE_BIN", "").strip()
     paths = [custom] if custom else []
-    paths += ["/Applications/LibreOffice.app/Contents/MacOS/soffice",
-              # Windows 기본 설치 경로 (설치 프로그램이 PATH에 추가하지 않음)
-              r"C:\Program Files\LibreOffice\program\soffice.exe",
-              r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-              "soffice", "libreoffice"]
+    paths += ["/Applications/LibreOffice.app/Contents/MacOS/soffice", "soffice", "libreoffice"]
+    # Windows 기본 설치 위치 (설치해도 PATH에 등록되지 않는 경우가 많음)
+    for base in (os.getenv("ProgramFiles", r"C:\Program Files"), os.getenv("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+        paths.append(str(Path(base) / "LibreOffice" / "program" / "soffice.exe"))
+    paths += ["soffice.exe", "soffice.com"]
     for item in paths:
         if item and (Path(item).is_file() or shutil.which(item)):
             return item
     raise RuntimeError("LibreOffice가 필요합니다. macOS: brew install --cask libreoffice / "
-                       "Windows: winget install TheDocumentFoundation.LibreOffice")
+                       "Windows: LibreOffice 설치 후 재시작(다른 위치에 설치했다면 .env의 CART_SIGNAL_OFFICE_BIN에 soffice.exe 경로 지정)")
 
 
 
@@ -183,19 +183,17 @@ def _run_office(executable: str, prepared: Path, out_dir: Path, profile: str) ->
         f"-env:UserInstallation={Path(profile).as_uri()}",
         "--headless", "--convert-to", "pdf:writer_pdf_Export", "--outdir", str(out_dir), str(prepared),
     ]
-    # LibreOffice 출력은 UTF-8입니다. text=True는 Windows에서 cp949로 읽다가
-    # 한글 파일 이름(예: 마케터_수정본.docx)에서 실패하고 stdout이 None이 되므로 인코딩을 지정합니다.
-    proc = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace",
+    # Windows 기본 콘솔 인코딩(cp949)으로 출력 해석이 실패하지 않도록 UTF-8로 읽고 깨진 글자는 대체합니다.
+    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=OFFICE_TIMEOUT_SEC, check=False, env=_office_env(profile))
-    stdout, stderr = proc.stdout or "", proc.stderr or ""
     print(
         f"[PDF 변환] 종료 코드={proc.returncode}, "
-        f"stdout={stdout[:500]!r}, stderr={stderr[:500]!r}",
+        f"stdout={proc.stdout[:500]!r}, stderr={proc.stderr[:500]!r}",
         flush=True,
     )
     pdf = out_dir / (prepared.stem + ".pdf")
     if proc.returncode != 0 or not pdf.is_file() or pdf.read_bytes()[:4] != b"%PDF":
-        raise RuntimeError("PDF 변환 실패: " + (stderr or stdout or "출력 파일 없음")[:250])
+        raise RuntimeError("PDF 변환 실패: " + (proc.stderr or proc.stdout or "출력 파일 없음")[:250])
     return pdf
 
 
@@ -215,7 +213,9 @@ def convert_docx_to_pdf(docx: Path, out_dir: Path) -> Path:
     tried = []
     for font_name, marker in candidates:
         with tempfile.TemporaryDirectory(prefix="cart_signal_lo_") as profile:
-            prepared = Path(profile) / docx.name
+            # Windows(LibreOffice)에서 한글·공백이 든 파일 이름이 변환에 실패하는 경우가 있어
+            # 변환용 사본은 영문 이름으로 만들고, 결과 PDF만 원래 이름으로 바꿉니다.
+            prepared = Path(profile) / "cart_signal_input.docx"
             if font_name:
                 _prepare_korean_docx(docx, prepared, font_name)
             else:

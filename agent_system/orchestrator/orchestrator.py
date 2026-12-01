@@ -50,7 +50,45 @@ def pop_turn_result(turn_id: str):
 
 # 관리자 대시보드 실행 기록용: 이번 턴에 LLM 판단(intent) 줄을 남겼는지 스레드별로 기억합니다.
 _TURN_LOG = local()
-RULE_TURN_TITLES = {"workflow": "워크플로 단계 진행", "approval_request": "승인 요청", "report": "보고서 작성"}
+RULE_TURN_TITLES = {"workflow": "기획전 다음 단계 진행", "approval_request": "확정값 승인 요청",
+                    "report": "보고서 작성 요청", "chitchat": "규칙에 따른 안내 응답"}
+# 분기 안에서 남긴 내부 처리 이름 → 화면에 보여 줄 설명
+RULE_DETAIL_TITLES = {
+    "상품군 상세 분석 우선 라우팅": "상품군 상세 분석을 기획전 분석 단계로 진행",
+    "상품군 상세 분석 단계 안내": "상품군 상세 분석 진행 방법 안내",
+    "상품군 상세 분석의 부정확한 SQL 차단": "자유 SQL 대신 기획전 분석 단계로 안내",
+    "상품군 유형 비교 경로 보호": "유형 비교는 저장된 기획전 분석 근거로만 답변",
+    "워크플로 계속": "기획전 다음 단계 진행",
+    "워크플로 명령": "기획전 진행 명령(재표시·취소 등) 처리",
+}
+# LLM이 판단 이유를 비워 둔 경우의 기본 설명
+INTENT_DEFAULT_REASONS = {
+    "chitchat": "분석·기획 요청이 아닌 일반 대화로 판단",
+    "analysis": "데이터 조회·분석 요청으로 판단",
+    "decision": "기획전 확정값 변경 요청으로 판단",
+    "workflow": "기획전 진행 요청으로 판단",
+}
+
+
+def _rule(reason: str) -> None:
+    """규칙 분기에 들어갈 때 처리 이유를 기억합니다. 여러 분기를 거치면 마지막(실제 처리한) 분기가 남습니다."""
+    _TURN_LOG.rule = reason
+
+
+def _stage_title(run: dict, campaign: dict) -> str:
+    """진행 중인 기획전 단계 이름(단계 번호·안내문 제외). 진행 중이 아니면 빈 문자열."""
+    if not run or run.get("status") in ("done", "cancelled", None):
+        return ""
+    try:
+        # 페이지 승인 이후(고객 타깃·문구 단계)는 상태 문구가 곧 단계 이름입니다.
+        if (run.get("page_preview") or {}).get("status") == "approved":
+            text = workflow.run_status_text(run, campaign) or ""
+            if text and " — " not in text and "단계" not in text:
+                return text[:60]
+        _wf, _stage, step = workflow.current_step(run)
+        return str(getattr(step, "title", "") or "")[:60]
+    except Exception:
+        return ""
 
 
 def _agent_ran(*names: str) -> None:
@@ -60,16 +98,14 @@ def _agent_ran(*names: str) -> None:
 
 
 def _rule_reason(result: dict) -> str:
-    """LLM 판단 없이 끝난 턴의 처리 이유: 적힌 이유 → 답변 첫 줄 → 턴 종류 순으로 고릅니다."""
-    reason = result.get("conversation_reason")
-    if isinstance(reason, str) and reason.strip():
-        return reason.strip()
-    reply = result.get("reply")
-    if isinstance(reply, str):
-        first = next((line.strip() for line in reply.splitlines() if line.strip()), "")
-        if first:
-            return first[:80]
-    return RULE_TURN_TITLES.get(str(result.get("turn_type") or ""), "기록 없음")
+    """LLM 판단 없이 끝난 턴의 처리 이유: 분기 이유 → 세부 처리 → 턴 종류 순으로 조합합니다.
+    (답변 첫 줄은 제목·안내문이라 판단 이유로 쓰지 않습니다.)"""
+    branch = str(getattr(_TURN_LOG, "rule", "") or "").strip()
+    detail = result.get("conversation_reason")
+    detail = RULE_DETAIL_TITLES.get(detail.strip(), detail.strip()) if isinstance(detail, str) and detail.strip() else ""
+    if branch and detail and detail not in branch:
+        return f"{branch} · {detail}"
+    return branch or detail or RULE_TURN_TITLES.get(str(result.get("turn_type") or ""), "규칙에 따른 처리")
 
 
 # =========================================================
@@ -79,9 +115,11 @@ def _rule_reason(result: dict) -> str:
 def orchestrator_node(state) -> dict:
     """한 턴 처리. LLM 판단 없이 규칙으로 바로 끝난 턴도 처리 이유를 로그에 남깁니다(관리자 대시보드)."""
     _TURN_LOG.intent_logged = False
+    _TURN_LOG.rule = ""
     result = _orchestrator_turn(state)
     if not getattr(_TURN_LOG, "intent_logged", False) and isinstance(result, dict):
-        print(f"handled = rule / reason = {_rule_reason(result)}")
+        from agent_system.common_tools.decision_log import log_decision
+        log_decision("rule", _rule_reason(result))
     return result
 
 
@@ -119,6 +157,7 @@ def _orchestrator_turn(state) -> dict:
     # R29: 소구점 재표시는 승인·워크플로 상태를 변경하지 않는 읽기 전용 요청이다.
     # LLM 및 13단계 번호 선택보다 먼저 처리한다.
     if re.fullmatch(r"\s*(?:소구점|판매\s*포인트|마케팅\s*소구점)(?:\s*(?:분석|후보|추천))?\s*(?:다시\s*(?:보여\s*줘|보여주세요|알려\s*줘|출력\s*해줘)|재표시|다시\s*분석\s*해줘)\s*[.!]?\s*", str(question), re.I):
+        _rule("소구점 근거 다시 보기 요청 (상태 변경 없음)")
         from agent_system.orchestrator.tools.campaign_selection import replay_selling_point_report
         from agent_system.agents.content_generation_agent import build_selling_point_evidence
         summary = run.get('campaign_summary') or {}
@@ -156,6 +195,7 @@ def _orchestrator_turn(state) -> dict:
     scoped_legacy = stale_target and bool(audience426.effective_scope(run))
     if (run.get('workflow') == 'trend_planning' and run.get('status') not in ('cancelled', None)
             and (age_change or reselect or confirm426 or ((stale_r40 or scoped_legacy) and target426.target_request(question)))):
+        _rule("고객 연령 조건 변경·고객 타깃 재선정 요청")
         try:
             if pending:
                 raise ValueError('다른 승인 요청을 먼저 처리하거나 취소해 주세요.')
@@ -206,13 +246,16 @@ def _orchestrator_turn(state) -> dict:
             return {**common,'turn_type':'chitchat','reply':notice426,'standalone_question':'','route':'',
                     'messages':trim+[AIMessage(content=notice426,name='orchestrator')]}
     if stale_target and (stale_r40 or scoped_legacy) and (target426.target_result_request(question) or str(question).startswith('__cart_target_review__:')):
+        _rule("이전 연령 조건의 고객 선정 결과 요청 → 재선정 안내")
         notice426 = '이전 고객 선정은 현재 연령 조건으로 검증되지 않았습니다. “고객 타깃 다시 선정해줘”라고 요청해 주세요.'
         return {**common,'turn_type':'chitchat','reply':notice426,'standalone_question':'','route':'',
                 'messages':trim+[AIMessage(content=notice426,name='orchestrator')]}
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # R41: 승인된 R40 타깃의 고객군별 문구 전용 경로.
     from agent_system.orchestrator.tools import campaign_copy_r41 as copy41
     if copy41.is_request(question) and ((run.get('campaign_target_r39') or {}).get('policy') == 'r40_v1' or str(question).startswith(copy41.PREFIX) or '고객군별' in str(question) or '세그먼트별' in str(question)):
+        _rule("고객군별 마케팅 문구 요청 (승인된 고객 타깃 기준)")
         extra41 = {}
         try:
             _agent_ran("content_generation")
@@ -228,11 +271,13 @@ def _orchestrator_turn(state) -> dict:
         is_copy_replay_request, copy_replay_notice,
     )
     if is_copy_replay_request(question):
+        _rule("대표 문구 다시 보기 요청 (저장된 문구 재표시)")
         notice, _shown = copy_replay_notice(run, campaign, pending)
         return {**common, 'turn_type': 'chitchat', 'reply': notice,
                 'standalone_question': '', 'route': '', 'route_reason': '',
                 'messages': trim + [AIMessage(content=notice, name='orchestrator')]}
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # R38: 시안 승인만으로 타깃 모델을 호출하지 않는다.
     from agent_system.orchestrator.tools.target_start_r38 import (
         waiting_for_target_start, target_start_intent, start_targeting, WAIT_NOTICE,
@@ -240,6 +285,7 @@ def _orchestrator_turn(state) -> dict:
     from agent_system.orchestrator.tools import campaign_target_r39 as target39
     from agent_system.orchestrator.tools import campaign_page as page39
     if target39.approved(run) and page39.is_page_preview_replay_request(question):
+        _rule("승인된 페이지 틀 다시 보기 요청")
         from agent_system.common_tools.report_export.builders import _approved_page_preview_blocks
         from agent_system.common_tools.report_export.document import Image
         import json
@@ -255,8 +301,10 @@ def _orchestrator_turn(state) -> dict:
         except (ValueError, TypeError, KeyError, OSError):
             notice = '승인된 페이지 이미지를 확인하지 못했습니다. 기존 승인 상태는 유지됩니다.'
         return {**common, 'turn_type':'chitchat', 'reply':notice, 'standalone_question':'', 'route':'', 'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # R42.1: 명시적 신규 선정은 미승인 R39 제안을 재사용하지 않는다.
     if getattr(settings, 'ENABLE_WORKFLOWS', True) and target39.active(run):
+        _rule("이전 버전 고객 선정 검토 상태 이어서 처리")
         from agent_system.orchestrator.tools.target_start_r38 import migrate_legacy_review
         from agent_system.workflows.registry import get_workflow
         migrated, migration_notice = migrate_legacy_review(
@@ -269,6 +317,7 @@ def _orchestrator_turn(state) -> dict:
                     'standalone_question':'', 'route':'',
                     'messages':trim+[AIMessage(content=migration_notice,name='orchestrator')]}
     if target39.active(run):
+        _rule("고객 타깃 선정 검토 단계의 응답 처리")
         saved39 = run.get('campaign_target_r39') or {}
         if saved39.get('status') in ('review', 'confirmed'):
             notice = ''
@@ -321,6 +370,7 @@ def _orchestrator_turn(state) -> dict:
                 notice = str(exc) if isinstance(exc, ValueError) else '저장된 고객 점수 확인에 실패했습니다.'
             if notice:
                 return {**common, 'turn_type':'chitchat', 'reply':notice, 'standalone_question':'', 'route':'', 'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     _target_intent = target_start_intent(question) or ('target' if target39.target_request(question) else '')
 
     _target_wait = waiting_for_target_start(run)
@@ -333,6 +383,7 @@ def _orchestrator_turn(state) -> dict:
     if (getattr(settings, 'ENABLE_WORKFLOWS', True) and run.get('workflow') == 'trend_planning'):
         _target_notice = ''
         if _target_wait and _target_intent:
+            _rule("고객 타깃 선정 시작 요청")
             _next_run, _target_notice = start_targeting(run, campaign, pending, question if target_start_intent(question) else "고객 타깃 선정해줘")
             if _next_run is not None:
                 return {**common, 'turn_type':'workflow', 'reply':'', 'standalone_question':'',
@@ -345,13 +396,16 @@ def _orchestrator_turn(state) -> dict:
               and _target_intent == 'target' and run.get('status') not in ('done', 'cancelled')):
             _target_notice = '고객 타깃 분석은 이미 시작했습니다. 현재 분석 결과를 확인하거나 이어서 진행해 주세요.'
         if _target_notice:
+            _rule("고객 타깃 선정 요청 → 현재 단계 안내")
             return {**common, 'turn_type':'chitchat', 'reply':_target_notice, 'standalone_question':'',
                     'route':'', 'messages':trim+[AIMessage(content=_target_notice,name='orchestrator')]}
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # R35: 확정 카피 이후 별도의 페이지 이미지 검토 단계.
     # 기존 소구점·카피를 보존하고, 페이지 시안 수정/되돌리기/승인만 수행한다.
     preview = run.get('page_preview') or {}
     if run.get('workflow') == 'trend_planning' and preview and preview.get('status') in ('review', 'rejected'):
+        _rule("페이지 틀 검토 응답 (수정·재생성·되돌리기·승인)")
         from copy import deepcopy
         from agent_system.orchestrator.tools import campaign_page as page_tool
         command = str(question or '').strip()
@@ -433,8 +487,10 @@ def _orchestrator_turn(state) -> dict:
                 return {**common, 'turn_type':'chitchat', 'reply':notice, 'standalone_question':'',
                         'route':'', 'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # 최종 승인 이후에도 동일 Run의 분석/소구점은 남기고 카피 단계만 재진입.
     if str(question).strip() in ('대표 문구 단계로 되돌리기', '카피 단계로 되돌리기'):
+        _rule("대표 문구 단계로 되돌리기 명령")
         from copy import deepcopy
         from agent_system.workflows.registry import get_workflow
         from agent_system.agents.content_generation_agent import generate_candidates
@@ -471,6 +527,7 @@ def _orchestrator_turn(state) -> dict:
         return {**common, 'turn_type':'chitchat', 'reply':notice, 'standalone_question':'',
                 'route':'', 'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # CART_SIGNAL_CATEGORY_ROUTE_R23: 정확한 상품군 상세 분석 요청은 LLM/일반 SQL보다 우선한다.
     # 조회·시각화·CSV는 기존 trend_planning 5~9단계만 사용한다.
     from agent_system.orchestrator.tools.category_review_route import (
@@ -478,6 +535,7 @@ def _orchestrator_turn(state) -> dict:
     )
     _review_category = category_review_request(question)
     if _review_category is not None:
+        _rule("상품군 상세 분석 요청")
         if (getattr(settings, "ENABLE_WORKFLOWS", True)
                 and workflow_category_ready(run)
                 and not pending
@@ -513,6 +571,7 @@ def _orchestrator_turn(state) -> dict:
     if (run.get("workflow") == "trend_planning"
             and run.get("status") == "waiting_input"
             and is_subtype_analysis_request(question)):
+        _rule("상품 유형 상세 분석 요청 (저장된 분석 근거로 답변)")
         synced = None
         if matches_current_approval(run, campaign):
             synced = confirm_category_run(run, str(run.get("review_category") or ""))
@@ -528,6 +587,7 @@ def _orchestrator_turn(state) -> dict:
 
     # ── manage_workflow: 진행 중인 워크플로 명령 (규칙, LLM 없음)
     if getattr(settings, "ENABLE_WORKFLOWS", True) and not (target39.active(run) and report.detect(question)):
+        _rule("기획전 진행 중 입력을 현재 단계 명령으로 처리")
         # CART_SIGNAL_NATURAL_CATEGORY_APPROVAL_V1
         from agent_system.orchestrator.tools.category_approval import selected_category
 
@@ -558,11 +618,13 @@ def _orchestrator_turn(state) -> dict:
                 update["workflow_run"] = changed_run
             return update
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # CART_SIGNAL_STEP10_VERIFIED_APPROVAL_V1: 현재 검증 후보만 승인 제안
     if (getattr(settings, "ENABLE_WORKFLOWS", True)
             and run.get("workflow") == "trend_planning"
             and run.get("status") == "waiting_input"
             and run.get("waiting_key") == "products"):
+        _rule("상품 구성 확정 요청 (검증된 후보만 승인 요청)")
         from agent_system.orchestrator.tools.workflow import current_step
         from agent_system.orchestrator.tools.category_approval import selected_ids, selected_category
         from agent_system.agents.validation_agent import validated_updates
@@ -598,6 +660,7 @@ def _orchestrator_turn(state) -> dict:
     # 13단계 입력은 구조화된 검증 경로만 사용 (일반 LLM 결정 저장 우회 방지).
     if (run.get("workflow") == "trend_planning" and run.get("status") == "waiting_input"
             and run.get("waiting_key") == "selling_points"):
+        _rule("소구점 선택 입력 (검증 후 승인 요청)")
         from agent_system.orchestrator.tools.campaign_selection import guide, updates as selection_updates
         summary = run.get("campaign_summary")
         try:
@@ -618,6 +681,7 @@ def _orchestrator_turn(state) -> dict:
     # 16단계: 자연어로 대표 문구 하나를 선택하고, 검증된 후보에 한해 승인 요청.
     if (run.get("workflow") == "trend_planning" and run.get("status") == "waiting_input"
             and run.get("waiting_key") == "page"):
+        _rule("대표 문구 선택 (검증된 문구만 승인 요청)")
         from agent_system.orchestrator.tools.campaign_copy import parse_copy_choice, selected_copy_value
         package = run.get("copy_package") or {}
         # 과거 버전의 수정 이력과 현재 검증 규칙이 충돌하면, 사용자의 명시적 요청으로
@@ -768,9 +832,11 @@ def _orchestrator_turn(state) -> dict:
                     'standalone_question': '', 'route': '',
                     'messages': trim + [AIMessage(content=notice, name='orchestrator')]}
 
+    _rule("")  # 위 분기에서 처리하지 않고 넘어온 경우 이전 분기 이유를 지웁니다.
     # ── 보고서 요청: 일반 분석 보고서 / 기획전 실행 계획 보고서 (PDF + Word, 규칙 판단)
     report_kind = report.detect(question)
     if report_kind:
+        _rule("보고서 작성 요청")
         if target39.active(run) or target39.delivery_allowed(run):
             if not target39.confirmed_for_report(run, campaign):
                 notice = '현재 고객 연령 조건으로 타깃을 선정하고 승인해 주세요. 기존 결과라면 “고객 타깃 다시 선정해줘”라고 요청해 주세요.'
@@ -826,7 +892,11 @@ def _orchestrator_turn(state) -> dict:
         updates = normalize_updates(getattr(decision, "updates", []) or [])
         workflow_name = str(getattr(decision, "workflow", "") or "").strip()
     except Exception as exc:
-        # 대화 판단에 실패해도 요청은 원문 그대로 처리합니다.
+        # 선택한 모델을 외부 사정(장애·한도·인증)으로 쓸 수 없으면 원문으로 진행하지 않고 멈춥니다.
+        # (Slack에 경고와 모델 변경 버튼을 보냅니다: slack_bot.py)
+        from env.model_health import raise_if_unavailable
+        raise_if_unavailable(exc)
+        # 그 밖의 판단 실패는 요청을 원문 그대로 처리합니다.
         print(f"[대화 판단 오류] {exc!r} → 원문으로 분석 진행")
         intent_name, reply, standalone, is_followup, updates = "analysis", "", question, False, {}
         workflow_name = ""
@@ -845,8 +915,16 @@ def _orchestrator_turn(state) -> dict:
     if intent_name == "workflow" and not getattr(settings, "ENABLE_WORKFLOWS", True):
         intent_name = "analysis"
 
+    reason = str(reason or "").strip() or INTENT_DEFAULT_REASONS.get(intent_name, "")
+    if intent_name in ("workflow", "decision"):
+        # 기획전 진행 중 턴은 LLM 이유가 비거나 일반적이어도 어느 단계의 입력인지 함께 남깁니다(관리자 대시보드).
+        _stage = _stage_title(run, campaign)
+        if _stage and _stage not in reason:
+            reason = f"{reason} · 진행 중 단계: {_stage}"
     print(f"intent = {intent_name} / reason = {reason}")
     _TURN_LOG.intent_logged = True
+    from agent_system.common_tools.decision_log import note as _note_decision
+    _note_decision()
 
     base = {**common, "conversation_reason": reason, "is_followup": False, "route": "", "route_reason": ""}
 

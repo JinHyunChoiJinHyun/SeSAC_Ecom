@@ -213,6 +213,9 @@ def _run_agent_step(step, run: dict, state) -> dict:
     try:
         return normalize_agent_result(spec.name, spec.load_runner()(request))
     except Exception as exc:  # Agent 실패는 그 단계에서 멈추고 '워크플로 계속'으로 다시 시도
+        # 모델 사용 불가는 이 단계를 '실패'로 저장하지 않고 요청 전체를 멈춥니다(모델을 바꾼 뒤 그대로 재시도).
+        from env.model_health import raise_if_unavailable
+        raise_if_unavailable(exc)
         return {"final_answer": f"{spec.label} Agent 실행에 실패했습니다.", "error": f"{type(exc).__name__}: {exc}"}
 
 

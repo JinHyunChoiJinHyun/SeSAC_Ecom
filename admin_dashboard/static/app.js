@@ -138,6 +138,7 @@
       const option = document.createElement('option');
       option.value = item.provider;
       option.textContent = `${item.label} · ${item.model}${item.available ? '' : ' (API 키 미설정)'}`;
+      option.disabled = !item.available;
       option.selected = !!current && item.provider === current.provider;
       return option;
     }));

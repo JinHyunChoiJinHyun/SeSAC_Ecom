@@ -262,6 +262,8 @@ def run(request) -> dict:
     except Exception as exc:
         log_tool_summary(AGENT_NAME, calls)
         print(f"[상품 분석 Agent 실패] {type(exc).__name__}: {exc}")
+        from env.model_health import raise_if_unavailable
+        raise_if_unavailable(exc)   # 모델 사용 불가는 요청을 멈추고 모델 변경을 묻습니다.
         return {
             "final_answer": "상품 분석을 완료하지 못했습니다. 잠시 후 다시 요청해 주세요.",
             "error": f"{type(exc).__name__}: {exc}",

@@ -38,7 +38,12 @@ INTENT_TITLES = {"chitchat": "일반 대화", "analysis": "분석", "decision": 
 WORKFLOW_EVENT = re.compile(r"^\[워크플로\] \S+ run=\S+ (\w+) (\{.*\})\s*$")
 INTENT_LINE = re.compile(r"^intent\s*=\s*(\w+)\s*/\s*reason\s*=\s*(.*)$")
 # LLM 판단 없이 총괄 에이전트가 규칙(버튼·재표시·단계 명령 등)으로 바로 처리한 턴
-HANDLED_LINE = re.compile(r"^handled\s*=\s*rule\s*/\s*reason\s*=\s*(.*)$")
+HANDLED_LINE = re.compile(r"^handled\s*=\s*(\w+)\s*/\s*reason\s*=\s*(.*)$")
+HANDLED_TITLES = {"rule": "규칙 처리", "button": "버튼 응답", "slack": "Slack 명령 처리"}
+# LLM이 이유를 비워 둔 과거 로그용 기본 설명
+INTENT_DEFAULT_REASONS = {"chitchat": "분석·기획 요청이 아닌 일반 대화로 판단", "analysis": "데이터 조회·분석 요청으로 판단",
+                          "decision": "기획전 확정값 변경 요청으로 판단", "workflow": "기획전 진행 요청으로 판단"}
+GENERIC_SLACK_REASON = "Slack 단계 안내 응답 (세부 판단 이유 미기록)"
 # 분석 요청: 총괄 에이전트가 고른 전문 에이전트와 그 실행 표시
 ROUTE_LINE = re.compile(r"^route\s*=\s*(\w+)\s*/\s*(.*)$")
 AGENT_RUN_LINE = re.compile(r"^\[[^\]]+ Agent\] (\w+) 실행")
@@ -95,6 +100,26 @@ def _still_running(started_at: str | None) -> bool:
     except ValueError:
         return False
     return datetime.now() - started < RUNNING_LIMIT
+
+
+# 기획전 워크플로에서 마케터 입력·승인을 기다리는 지점(Human-in-the-Loop)의 표시 이름.
+# 같은 8단계도 상품군 확정 대기와 유형·색상 선택 대기가 있어 로그의 key를 먼저 봅니다.
+WAIT_KEY_TITLES = {
+    "campaign_period": "운영 기간 입력", "category": "상품군 선택", "category_confirmation": "상품군 확정",
+    "subtype_colors": "유형·색상 선택", "products": "상품 구성 승인", "selling_points": "소구점 선택",
+    "page": "대표 문구·페이지 틀 확정", "target": "고객 명단·문구 확정", "report": "보고서 확인",
+    "page_url": "페이지 URL 등록",
+}
+WAIT_STEP_TITLES = {1: "운영 기간 입력", 4: "상품군 선택", 8: "상품군 확정·유형 선택", 10: "상품 구성 승인",
+                    13: "소구점 선택", 16: "대표 문구·페이지 틀 확정", 22: "고객 명단·문구 확정",
+                    24: "보고서 확인", 26: "팀장 승인", 28: "페이지 URL 등록"}
+
+
+def wait_stage_title(kind: str, step: int, key: Any = None) -> str:
+    """예: 입력 대기 · 상품 구성 승인. 단계 번호는 기획서 내부 번호라 화면에 표시하지 않습니다."""
+    head = "입력 대기" if kind == "waiting_input" else "중단"
+    label = WAIT_KEY_TITLES.get(str(key or "")) or WAIT_STEP_TITLES.get(step)
+    return f"{head} · {label}" if label else head
 
 
 def _add_stage(run: dict, title: str, stamp: str) -> None:
@@ -169,16 +194,19 @@ def parse_logs(paths: list[Path], max_bytes: int = 4_000_000) -> tuple[list[dict
                     title = AGENT_TITLES.get(payload["agent"], payload["agent"])
                     _add_stage(run, f"{title} (실패)" if payload.get("error") else title, stamp)
                 elif kind in {"waiting_input", "blocked"} and isinstance(step, int):
-                    _add_stage(run, f"{'입력 대기' if kind == 'waiting_input' else '중단'} ({step}단계)", stamp)
+                    _add_stage(run, wait_stage_title(kind, step, payload.get("key")), stamp)
             intent = INTENT_LINE.match(message)
             if intent:
                 name, reason = intent.groups()
-                run["decisions"].append(f"판단: {INTENT_TITLES.get(name, name)}\n이유: {reason.strip() or '기록 없음'}")
+                reason = reason.strip() or INTENT_DEFAULT_REASONS.get(name, "기록 없음")
+                run["decisions"].append(f"판단: {INTENT_TITLES.get(name, name)}\n이유: {reason}")
             elif HANDLED_LINE.match(message):
-                handled = HANDLED_LINE.match(message).group(1).strip()
-                run["decisions"].append(f"판단: 규칙 처리\n이유: {handled or '기록 없음'}")
-            elif message.startswith("reason ="):
-                run["decisions"].append(message.split("=", 1)[1].strip())
+                kind, handled = HANDLED_LINE.match(message).groups()
+                entry = f"판단: {HANDLED_TITLES.get(kind, '규칙 처리')}\n이유: {handled.strip() or '기록 없음'}"
+                if entry not in run["decisions"]:
+                    run["decisions"].append(entry)
+            # 'reason = …' 단독 줄은 일반 분석 내부 단계(조회·전처리·시각화 계획)의 중간 판단이라
+            # 요청의 판단 이유에 섞지 않습니다(로그 탭에는 그대로 남습니다).
             # 분석 요청: 총괄 에이전트가 고른 전문 에이전트와 실제 실행 표시
             route = ROUTE_LINE.match(message)
             if route:
@@ -274,6 +302,10 @@ def parse_logs(paths: list[Path], max_bytes: int = 4_000_000) -> tuple[list[dict
             run["warnings"].append("종료 기록이 없습니다. 실제 실행 중인지 중단되었는지는 로그만으로 확정할 수 없습니다.")
         run["logs"] = run["logs"][-2000:]
         run["errors"] = list(dict.fromkeys(run["errors"]))[:30]
+        # 구체적인 판단 이유가 있으면 '세부 이유 미기록' 대체 문구는 보이지 않게 합니다.
+        specific = [d for d in run["decisions"] if GENERIC_SLACK_REASON not in d]
+        if specific:
+            run["decisions"] = specific
     return list(runs.values()), list(dict.fromkeys(notices))
 
 

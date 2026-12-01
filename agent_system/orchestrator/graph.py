@@ -392,6 +392,9 @@ def run_turn(question: str, thread_id: str, llm_config: dict, graph=None, metada
 
 def _resume_approval(graph, config: dict, turn_id: str, thread_id: str, kind: str, text: str) -> dict:
     """멈춰 있는 승인 요청에 답을 넣어 이어서 실행 (Command(resume=...))."""
+    from agent_system.common_tools.decision_log import log_decision
+    how = "버튼" if str(text).startswith("[버튼]") else "메시지"
+    log_decision("button", f"대기 중인 승인 요청에 대한 마케터 응답: {APPROVAL_BUTTON_LABELS.get(kind, kind)} ({how})")
 
     # turn_id를 새로 넣어 승인 뒤 워크플로가 이어서 실행되면 그 결과를 이번 턴으로 받습니다
     try:
@@ -414,6 +417,9 @@ def _resume_approval(graph, config: dict, turn_id: str, thread_id: str, kind: st
 
 
 def _notice(thread_id: str, text: str) -> dict:
+    from agent_system.common_tools.decision_log import log_decision
+    log_decision("button", "이미 처리되었거나 현재 단계와 맞지 않는 버튼이라 상태를 바꾸지 않음"
+                 if text == STALE_ACTION_REPLY else "알 수 없는 버튼이라 처리하지 않음")
     return {"turn_type": "approval", "final_answer": text, "completed_steps": [], "thread_id": thread_id}
 
 
