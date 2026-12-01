@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 
-from agent_system.common_tools.execution_tools.output_tools import prepare_result_csv
+from agent_system.common_tools.execution_tools.output_tools import prepare_extra_csvs, prepare_result_csv
 from interfaces.slack.table_formatter import split_text_and_tables
 
 
@@ -1101,6 +1101,10 @@ def deliver_to_slack(
         file_paths.append(
             csv_path
         )
+
+    # 대표 표 외의 표(여러 Tool·여러 단계 결과)도 표마다 CSV로 첨부합니다.
+    if result.get("delivery_mode") != "chart_only":
+        file_paths.extend(prepare_extra_csvs(result))
 
 
     # =====================================================

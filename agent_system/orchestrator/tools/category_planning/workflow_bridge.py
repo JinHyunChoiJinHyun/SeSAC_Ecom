@@ -142,7 +142,8 @@ def build_category_result(request: str, output_dir: str | Path, top_n: int = 3, 
                     f"(2개 시즌 각 {info['days_per_season']}일, 총 {info['observed_days']}일; "
                     f"일평균 {info['purchases_per_day']:,.1f}건)")
     candidates = candidates[:top_n]
-    frame = pd.DataFrame(rows)
+    # 상품군 선정 단계는 네이버 지수를 쓰지 않으므로 네이버 열은 빼서 '수집 데이터 없음'으로 오해되지 않게 합니다.
+    frame = pd.DataFrame(rows).drop(columns=['naver_keywords', 'naver_status'], errors='ignore')
     frame['analysis_age_min'] = age['age_min']
     frame['analysis_age_max'] = age['age_max']
     # 월별·주별 원자료는 열 구성이 다른 별도 표이므로 상품군 요약 표에 이어 붙이지 않고

@@ -13,6 +13,7 @@ Slack(interfaces/slack/delivery.py)과 FastAPI(backend/services/chat_service.py)
 
 import logging
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -46,11 +47,21 @@ def select_result_dataframe(result: dict):
     return None, None
 
 
-def save_dataframe_to_csv(df: pd.DataFrame, result_type: str) -> Path:
-    """DataFrame을 CSV로 저장하고 경로를 돌려줍니다."""
+def csv_title(title) -> str:
+    """CSV 파일 이름에 쓸 표 제목. 기획서 내부 단계 번호와 파일 이름에 못 쓰는 문자는 뺍니다."""
+    text = re.sub(r"\d+\s*단계\s*", "", str(title or ""))
+    text = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", text)
+    text = re.sub(r"\s+", "_", text.strip()).strip("._")
+    return text[:60]
+
+
+def save_dataframe_to_csv(df: pd.DataFrame, result_type: str, title: str = "") -> Path:
+    """DataFrame을 CSV로 저장하고 경로를 돌려줍니다. title이 있으면 파일 이름에 표 제목을 씁니다."""
 
     folder = ensure_output_dir()
-    file_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_{result_type}_result.csv"
+    name = csv_title(title)
+    file_name = (f"{name}_{uuid4().hex[:6]}.csv" if name else
+                 f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_{result_type}_result.csv")
     path = folder / file_name
     df.to_csv(path, index=False, encoding="utf-8-sig")
     return path
@@ -82,7 +93,7 @@ def prepare_result_csv(result: dict) -> dict:
         )
     else:
         try:
-            status["path"] = save_dataframe_to_csv(df, result_type)
+            status["path"] = save_dataframe_to_csv(df, result_type, result.get("table_title") or "")
             result["result_csv_path"] = str(status["path"])
         except Exception as exc:
             status["error"] = repr(exc)
@@ -90,3 +101,25 @@ def prepare_result_csv(result: dict) -> dict:
     if status["skipped_reason"]:
         result["csv_skipped_reason"] = status["skipped_reason"]
     return status
+
+
+def prepare_extra_csvs(result: dict) -> list[Path]:
+    """대표 표 외의 추가 표(result["extra_tables"]: [{"title", "dataframe"}])를 표마다 CSV로 저장합니다.
+
+    0행·행 수 초과 표는 건너뜁니다. 만든 경로는 result["extra_csv_paths"]에 기록해 두 번 만들지 않습니다.
+    """
+
+    existing = [Path(str(p)) for p in result.get("extra_csv_paths") or []]
+    if existing and all(p.is_file() for p in existing):
+        return existing
+    paths = []
+    for item in result.get("extra_tables") or []:
+        frame = item.get("dataframe") if isinstance(item, dict) else None
+        if not isinstance(frame, pd.DataFrame) or frame.empty or len(frame) > MAX_AUTO_CSV_ROWS:
+            continue
+        try:
+            paths.append(save_dataframe_to_csv(frame, "extra", item.get("title") or "추가_표"))
+        except Exception as exc:
+            LOGGER.exception("추가 CSV 생성 실패 (%s)", type(exc).__name__)
+    result["extra_csv_paths"] = [str(p) for p in paths]
+    return paths

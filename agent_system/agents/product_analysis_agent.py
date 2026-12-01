@@ -156,6 +156,24 @@ def _table(call: dict) -> pd.DataFrame | None:
     return pd.DataFrame(rows) if rows else None
 
 
+PRODUCT_TABLE_TITLES = {"compare_product_candidates": "상품 후보 비교", "analyze_product_sales": "상품별 판매 실적",
+                        "match_product_keywords": "키워드 매칭 상품", "get_product_details": "상품 상세 속성",
+                        "search_products": "상품 검색 결과"}
+
+
+def extra_tables(calls: list[dict]) -> list[dict]:
+    """이번에 호출한 Tool별 표 (우선순위 순, Tool마다 마지막 호출 1개). 첫 번째가 대표 표입니다."""
+    out = []
+    for name in TABLE_PRIORITY:
+        for call in reversed(calls):
+            if call["name"] == name and call["result"].get("available"):
+                table = _table(call)
+                if table is not None and not table.empty:
+                    out.append({"title": PRODUCT_TABLE_TITLES.get(name, name), "dataframe": table})
+                    break
+    return out
+
+
 def pick_table(calls: list[dict]) -> pd.DataFrame | None:
     for name in TABLE_PRIORITY:
         for call in reversed(calls):
@@ -291,6 +309,11 @@ def run(request) -> dict:
     table = pick_table(calls)
     if table is not None:
         result["dataframe"] = table
+        tables = extra_tables(calls)
+        if tables:
+            result["table_title"] = tables[0]["title"]
+        if len(tables) > 1:
+            result["extra_tables"] = tables[1:]
     try:
         images = product_images(calls)
     except Exception as exc:   # 이미지 조회 실패는 답변을 막지 않음
