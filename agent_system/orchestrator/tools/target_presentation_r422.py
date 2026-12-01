@@ -63,7 +63,8 @@ def render(target, path):
     from PIL import Image, ImageDraw, ImageFont
     p, groups = aggregate(target)
     def font(size, bold=False):
-        paths = ['/System/Library/Fonts/AppleSDGothicNeo.ttc', '/System/Library/Fonts/Supplemental/AppleGothic.ttf',
+        paths = ['C:/Windows/Fonts/malgunbd.ttf' if bold else 'C:/Windows/Fonts/malgun.ttf',
+                 '/System/Library/Fonts/AppleSDGothicNeo.ttc', '/System/Library/Fonts/Supplemental/AppleGothic.ttf',
                  '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc' if bold else '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
                  '/usr/share/fonts/truetype/unfonts-core/UnDotumBold.ttf' if bold else '/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf']
         for candidate in paths:

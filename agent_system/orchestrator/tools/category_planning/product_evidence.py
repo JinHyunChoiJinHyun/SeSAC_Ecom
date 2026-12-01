@@ -41,9 +41,10 @@ def _chart(rows: pd.DataFrame, destination: Path) -> str:
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    from matplotlib import font_manager
-    if any(f.name == 'AppleGothic' for f in font_manager.fontManager.ttflist):
-        plt.rcParams['font.family'] = 'AppleGothic'
+    from agent_system.orchestrator.tools.category_planning.confirmation_report import korean_font_name
+    font = korean_font_name()
+    if font:
+        plt.rcParams['font.family'] = font
     labels = [f"{str(n)[:22]} ({a})" for n, a in zip(rows['prod_name'], rows['article_id'])]
     values = rows['winter_online_purchases'].astype(int).tolist()
     fig, ax = plt.subplots(figsize=(10, max(3.8, 0.65 * len(rows) + 1)))

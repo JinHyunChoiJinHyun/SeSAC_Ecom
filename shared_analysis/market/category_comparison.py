@@ -67,9 +67,10 @@ def save_charts(rows, naver, out, *, period_plan=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    from matplotlib import font_manager
-    if any(f.name == 'AppleGothic' for f in font_manager.fontManager.ttflist):
-        plt.rcParams['font.family'] = 'AppleGothic'
+    from agent_system.orchestrator.tools.category_planning.confirmation_report import korean_font_name
+    font = korean_font_name()
+    if font:
+        plt.rcParams['font.family'] = font
     plt.rcParams['axes.unicode_minus'] = False
     from shared_analysis.market import trend_analysis
     out.mkdir(parents=True, exist_ok=True)
