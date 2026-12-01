@@ -143,14 +143,18 @@ def build_category_result(request: str, output_dir: str | Path, top_n: int = 3, 
                     f"일평균 {info['purchases_per_day']:,.1f}건)")
     candidates = candidates[:top_n]
     frame = pd.DataFrame(rows)
-    if monthly is not None:
-        month_csv=monthly.copy();month_csv['source']='hm_monthly';month_csv['metric']='purchases'
-        frame=pd.concat([frame,month_csv],ignore_index=True)
-    if weekly is not None:
-        week_csv=weekly.copy();week_csv['source']='hm_campaign_aligned_weekly';week_csv['metric']='purchases_per_day'
-        frame=pd.concat([frame,week_csv],ignore_index=True)
     frame['analysis_age_min'] = age['age_min']
     frame['analysis_age_max'] = age['age_max']
+    # 월별·주별 원자료는 열 구성이 다른 별도 표이므로 상품군 요약 표에 이어 붙이지 않고
+    # 각각 CSV로 저장해 따로 첨부합니다(요약 표가 빈 칸투성이 33열 표가 되는 문제 방지).
+    raw_csvs = []
+    for raw, name in ((monthly, 'hm_monthly_purchases.csv'), (weekly, 'hm_campaign_weekly_purchases.csv')):
+        if raw is not None and not raw.empty:
+            raw = raw.copy()
+            raw['analysis_age_min'] = age['age_min']
+            raw['analysis_age_max'] = age['age_max']
+            raw.to_csv(output / name, index=False, encoding='utf-8-sig')
+            raw_csvs.append(name)
     lines = ['■ 5개 상품군 비교 및 주력 상품군 추천',
              f'조건: {age_label} 고객 / {channel_label} / H&M {merchandise} / ' +
              ('과거 핵심 월 거래' if period_plan else '과거 12~2월 거래'),
@@ -193,7 +197,7 @@ def build_category_result(request: str, output_dir: str | Path, top_n: int = 3, 
         shutil.copy2(chart, target_path)
         if target_path.is_file() and target_path.stat().st_size > 0:
             slack_chart = str(target_path)
-        for extra_name in ('hm_category_campaign_weekly.png',):
+        for extra_name in ('hm_category_campaign_weekly.png', *raw_csvs):
             extra=output/extra_name
             if extra.is_file() and extra.stat().st_size>0:
                 extra_target=(target_dir/extra_name).resolve()

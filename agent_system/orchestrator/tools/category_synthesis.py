@@ -157,16 +157,17 @@ def build_category_summary(category, hm, market, run_id, *, period_plan=None, pe
                 result['final_answer'] += (f"\n기획전 대응 기간: 과거 두 대응 기간 합산 "
                     f"{evidence['purchases']:,}건, 일평균 {evidence['purchases_per_day']:,.1f}건 "
                     f"(시즌별 {evidence['days_per_season']}일 관측).")
-                weekly['source'] = 'hm_campaign_aligned_weekly'
-                weekly['metric'] = 'purchases_per_day'
-                result['dataframe'] = pd.concat([result['dataframe'],weekly],ignore_index=True)
+                # 주별 원자료는 상품군 요약 표와 열 구성이 달라 이어 붙이지 않고 별도 CSV로 첨부합니다.
+                weekly_csv = folder / 'hm_campaign_weekly_purchases.csv'
+                weekly.to_csv(weekly_csv, index=False, encoding='utf-8-sig')
+                result['attachments'].append(str(weekly_csv))
             except Exception as exc:
                 result['final_answer'] += f'\n기획전 대응 주별 구매 추이: 자료 확인 필요 ({type(exc).__name__}: {exc})'
             monthly = monthly.loc[monthly['category'].eq(category)].copy()
             result['final_answer'] += '\n' + interpret_monthly_seasons(monthly, category, period_plan=period_plan)
-            monthly['source']='hm_monthly'
-            monthly['metric']='purchases'
-            result['dataframe']=pd.concat([result['dataframe'],monthly],ignore_index=True)
+            monthly_csv = folder / 'hm_monthly_purchases.csv'
+            monthly.to_csv(monthly_csv, index=False, encoding='utf-8-sig')
+            result['attachments'].append(str(monthly_csv))
             result['final_answer'] += '\n월별·주별 집계 원자료는 첨부 CSV에 있습니다.'
         except Exception as exc:
             result['final_answer'] += f'\n월별 구매 추이 그래프 생성 보류: {type(exc).__name__}: {exc}'

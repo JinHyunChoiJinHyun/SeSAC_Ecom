@@ -702,10 +702,15 @@ def run_workflow_node(state) -> dict:
                                    'metric': item['label'], 'value': item['mentions'],
                                    'denominator': item['denominator'], 'scope': ranked['gender_scope']}
                                   for item in ranked['aspects']]
-                original_frame = result.get('dataframe')
-                frame = pd.concat([original_frame if isinstance(original_frame, pd.DataFrame) else pd.DataFrame(),
-                                   pd.DataFrame(evidence_rows)], ignore_index=True)
-                result = dict(result, final_answer=scoped, dataframe=frame)
+                # 랭킹 근거 행은 원래 시장 표와 열 구성이 달라 이어 붙이지 않고 별도 CSV로 첨부한다.
+                from pathlib import Path as _EvidencePath
+                safe_run = re.sub(r"[^a-zA-Z0-9_-]", "_", str(run.get("run_id") or "run"))
+                evidence_dir = _EvidencePath(__file__).resolve().parents[3] / "visualization_output" / "musinsa_ranked_evidence" / safe_run
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                evidence_csv = evidence_dir / "musinsa_evidence.csv"
+                pd.DataFrame(evidence_rows).to_csv(evidence_csv, index=False, encoding="utf-8-sig")
+                attachments = list(result.get("attachments") or []) + [str(evidence_csv)]
+                result = dict(result, final_answer=scoped, attachments=attachments, stage_alignment_output=True)
             except (FileNotFoundError, KeyError, ValueError, OSError) as exc:
                 result = dict(result, final_answer=review_brief(market, subtype)
                               + "\n랭킹 상품·리뷰 연결 분석은 확인할 수 없어 전체 카테고리 참고 근거만 표시합니다. "
