@@ -641,7 +641,8 @@ def _structured_table_payload(result):
     frame = frame.head(MAX_TABLE_ROWS).copy()
     # 열 이름은 출력 포맷터의 라벨 매핑에 전달합니다.
     columns = [str(col) for col in frame.columns]
-    rows = [["" if pd.isna(value) else str(value) for value in row]
+    # 리스트 셀은 pd.isna가 배열을 반환해 ValueError가 나므로 스칼라일 때만 결측 검사
+    rows = [["" if (pd.api.types.is_scalar(value) and pd.isna(value)) else str(value) for value in row]
             for row in frame.itertuples(index=False, name=None)]
     if not columns or not rows:
         return None
