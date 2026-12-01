@@ -413,6 +413,7 @@
         <section class="detail-section"><h3>생성 파일</h3>${files || '<p class="detail-empty">이 요청에서 만든 파일이 없습니다.</p>'}</section>
         ${r.errors?.length ? `<section class="detail-section"><h3>오류 신호 <span class="count-chip">${r.errors.length}</span></h3>${r.errors.map(e => `<p class="error-line">${esc(e)}</p>`).join('')}</section>` : ''}
         ${r.sql ? `<details><summary>생성 SQL</summary><pre class="code-block">${esc(r.sql)}</pre></details>` : ''}
+        ${r.sql_runs?.length ? `<details><summary>실행 SQL · ${r.sql_runs.length}개</summary>${r.sql_runs.map((q, i) => `<div class="sql-run"><p class="sql-meta${q.error ? ' failed' : ''}">${i + 1}. ${esc(q.time || '')} · ${q.ms ?? '—'}ms${q.error ? ` · 오류 ${esc(q.error)}` : ''}${q.params != null ? ` · 파라미터 ${esc(JSON.stringify(q.params))}` : ''}</p><pre class="code-block">${esc(q.sql)}</pre></div>`).join('')}</details>` : ''}
         <details><summary>상세 로그 · 최근 최대 2,000줄</summary><pre class="code-block">${esc(r.logs?.map(l => `${l.time} | ${l.level} | ${l.message}`).join('\n') || '로그 기록 없음')}</pre></details>
       </div>`;
       if (quiet) $('detail-content').querySelectorAll('details').forEach((x, i) => { x.open = oldOpen[i]; });

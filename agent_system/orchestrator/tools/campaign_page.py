@@ -231,6 +231,7 @@ def _safe_font(size: int, bold: bool = False):
     if ImageFont is None:  # pragma: no cover
         return None
     candidates = [
+        "C:/Windows/Fonts/malgunbd.ttf" if bold else "C:/Windows/Fonts/malgun.ttf",
         "/System/Library/Fonts/AppleSDGothicNeo.ttc",
         "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
         "/Library/Fonts/AppleGothic.ttf",

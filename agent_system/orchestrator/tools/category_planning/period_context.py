@@ -273,6 +273,7 @@ def build_period_product_result(category, plan, subtype_flow=False):
                                         'core_days': scope_days(plan, 'core'), 'before_days': scope_days(plan, 'before'),
                                         'core_purchases_per_day': round(core_total/scope_days(plan, 'core'), 2),
                                         'before_purchases_per_day': round(before/scope_days(plan, 'before'), 2) if before is not None else None}]),
+            'table_title': f'{category} 과거 구매 집계',
             'product_result': {'search_products': snapshot}, 'subtype_inventory': inventory,
             'period_comparison': {'core_purchases': core_total, 'before_purchases': before}, 'data_sources': ['hm']}
 

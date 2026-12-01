@@ -348,6 +348,8 @@ def build_selling_point_evidence(summary, output_dir=None):
     chart_path = output_dir / f'selling_point_evidence_{uuid4().hex[:10]}.png'
     try:
         from agent_system.orchestrator.tools.category_planning.confirmation_report import _korean_font_context
+        import matplotlib
+        matplotlib.use('Agg')  # macOS 기본 GUI 백엔드는 작업 스레드에서 오류가 날 수 있음
         import matplotlib.pyplot as plt
         with _korean_font_context():
             fig, ax = plt.subplots(figsize=(11, max(4, 0.58 * len(rows) + 1.2)))

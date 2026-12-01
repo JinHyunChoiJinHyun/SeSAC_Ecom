@@ -198,6 +198,38 @@ def _history(run: dict, step, status: str, summary: str = "") -> list:
     return (list(run.get("history") or []) + [item])[-MAX_HISTORY:]
 
 
+def _table_title(result: dict, fallback: str = "분석 결과") -> str:
+    """CSV 파일 이름용 표 제목. 기획서 내부 단계 번호는 사용자에게 보이지 않게 지웁니다."""
+    title = str(result.get("table_title") or result.get("data_purpose") or fallback)
+    title = re.sub(r"\d+\s*단계\s*", "", title)
+    return re.sub(r"\s+", " ", title).strip() or fallback
+
+
+def _turn_extra_tables(results: list, main_frame) -> list[dict]:
+    """이번 응답의 단계별 표(대표 표 제외, 같은 내용 중복 제외)를 [{title, dataframe}]로 모읍니다."""
+    import pandas as pd
+
+    def key(frame):
+        return frame.to_csv(index=False)
+
+    seen = {key(main_frame)} if isinstance(main_frame, pd.DataFrame) and not main_frame.empty else set()
+    out = []
+    for r in results:
+        items = []
+        if isinstance(r.get("dataframe"), pd.DataFrame):
+            items.append({"title": _table_title(r), "dataframe": r["dataframe"]})
+        for extra in r.get("extra_tables") or []:
+            if isinstance(extra, dict) and isinstance(extra.get("dataframe"), pd.DataFrame):
+                items.append({"title": _table_title({"table_title": extra.get("title")}), "dataframe": extra["dataframe"]})
+        for item in items:
+            frame = item["dataframe"]
+            if frame.empty or key(frame) in seen:
+                continue
+            seen.add(key(frame))
+            out.append(item)
+    return out
+
+
 def _run_agent_step(step, run: dict, state) -> dict:
     spec = get_agent(step.owner)
     if spec is None or not spec.enabled or getattr(spec, "workflow_only", False):
@@ -702,10 +734,15 @@ def run_workflow_node(state) -> dict:
                                    'metric': item['label'], 'value': item['mentions'],
                                    'denominator': item['denominator'], 'scope': ranked['gender_scope']}
                                   for item in ranked['aspects']]
-                original_frame = result.get('dataframe')
-                frame = pd.concat([original_frame if isinstance(original_frame, pd.DataFrame) else pd.DataFrame(),
-                                   pd.DataFrame(evidence_rows)], ignore_index=True)
-                result = dict(result, final_answer=scoped, dataframe=frame)
+                # 랭킹 근거 행은 원래 시장 표와 열 구성이 달라 이어 붙이지 않고 별도 CSV로 첨부한다.
+                from pathlib import Path as _EvidencePath
+                safe_run = re.sub(r"[^a-zA-Z0-9_-]", "_", str(run.get("run_id") or "run"))
+                evidence_dir = _EvidencePath(__file__).resolve().parents[3] / "visualization_output" / "musinsa_ranked_evidence" / safe_run
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                evidence_csv = evidence_dir / "musinsa_evidence.csv"
+                pd.DataFrame(evidence_rows).to_csv(evidence_csv, index=False, encoding="utf-8-sig")
+                attachments = list(result.get("attachments") or []) + [str(evidence_csv)]
+                result = dict(result, final_answer=scoped, attachments=attachments, stage_alignment_output=True)
             except (FileNotFoundError, KeyError, ValueError, OSError) as exc:
                 result = dict(result, final_answer=review_brief(market, subtype)
                               + "\n랭킹 상품·리뷰 연결 분석은 확인할 수 없어 전체 카테고리 참고 근거만 표시합니다. "
@@ -856,6 +893,10 @@ def run_workflow_node(state) -> dict:
             turn_result["dataframe"] = evidence["dataframe"]
             turn_result["visualization_path"] = evidence["visualization_path"]
             turn_result["data_purpose"] = "소구점 후보별 H&M·무신사 근거"
+    # 한 번의 응답에서 여러 단계가 실행되면 대표 표(위) 외의 단계 표도 각각 CSV로 전달합니다.
+    tables = _turn_extra_tables(results, turn_result.get("dataframe"))
+    if tables:
+        turn_result["extra_tables"] = tables
     store_turn_result(state["turn_id"], turn_result)
 
     update = {

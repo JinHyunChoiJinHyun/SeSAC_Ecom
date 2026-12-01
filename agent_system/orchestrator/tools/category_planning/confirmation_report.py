@@ -4,15 +4,20 @@ import re
 import pandas as pd
 
 
-def _korean_font_context():
-    """설치된 한글 폰트를 개별 차트에만 지정해 다른 Agent 그래프에 영향이 없도록 한다."""
-    import matplotlib
+def korean_font_name():
+    """macOS·Windows·Linux에 설치된 한글 matplotlib 폰트 이름. 없으면 None."""
     from matplotlib import font_manager
     candidates = ('AppleGothic', 'Apple SD Gothic Neo', 'NanumGothic',
                   'Malgun Gothic', '맑은 고딕', 'Noto Sans CJK KR',
                   'Noto Sans KR', 'Noto Sans KR UI', 'UnDotum')
     installed = {f.name for f in font_manager.fontManager.ttflist}
-    found = next((name for name in candidates if name in installed), None)
+    return next((name for name in candidates if name in installed), None)
+
+
+def _korean_font_context():
+    """설치된 한글 폰트를 개별 차트에만 지정해 다른 Agent 그래프에 영향이 없도록 한다."""
+    import matplotlib
+    found = korean_font_name()
     if found:
         return matplotlib.rc_context({'font.family': found, 'axes.unicode_minus': False})
     # 없는 글꼴 이름을 지정하면 fallback과 한글 깨짐 경고가 반복된다.

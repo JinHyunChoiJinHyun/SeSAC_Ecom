@@ -157,16 +157,17 @@ def build_category_summary(category, hm, market, run_id, *, period_plan=None, pe
                 result['final_answer'] += (f"\n기획전 대응 기간: 과거 두 대응 기간 합산 "
                     f"{evidence['purchases']:,}건, 일평균 {evidence['purchases_per_day']:,.1f}건 "
                     f"(시즌별 {evidence['days_per_season']}일 관측).")
-                weekly['source'] = 'hm_campaign_aligned_weekly'
-                weekly['metric'] = 'purchases_per_day'
-                result['dataframe'] = pd.concat([result['dataframe'],weekly],ignore_index=True)
+                # 주별 원자료는 상품군 요약 표와 열 구성이 달라 이어 붙이지 않고 별도 CSV로 첨부합니다.
+                weekly_csv = folder / 'hm_campaign_weekly_purchases.csv'
+                weekly.to_csv(weekly_csv, index=False, encoding='utf-8-sig')
+                result['attachments'].append(str(weekly_csv))
             except Exception as exc:
                 result['final_answer'] += f'\n기획전 대응 주별 구매 추이: 자료 확인 필요 ({type(exc).__name__}: {exc})'
             monthly = monthly.loc[monthly['category'].eq(category)].copy()
             result['final_answer'] += '\n' + interpret_monthly_seasons(monthly, category, period_plan=period_plan)
-            monthly['source']='hm_monthly'
-            monthly['metric']='purchases'
-            result['dataframe']=pd.concat([result['dataframe'],monthly],ignore_index=True)
+            monthly_csv = folder / 'hm_monthly_purchases.csv'
+            monthly.to_csv(monthly_csv, index=False, encoding='utf-8-sig')
+            result['attachments'].append(str(monthly_csv))
             result['final_answer'] += '\n월별·주별 집계 원자료는 첨부 CSV에 있습니다.'
         except Exception as exc:
             result['final_answer'] += f'\n월별 구매 추이 그래프 생성 보류: {type(exc).__name__}: {exc}'
@@ -184,18 +185,43 @@ def market_view(result, step):
     return market, render_market(market, step)
 
 
+# 시장 근거 저장 행(source)별 표 이름. 종류가 다른 표를 한 CSV에 섞지 않습니다.
+MARKET_TABLE_TITLES = {'sample': '무신사 표본 규모', 'musinsa': '무신사 리뷰 관심사별 언급률',
+                       'musinsa_expression': '무신사 상품명·리뷰 표현 빈도', 'musinsa_metric': '무신사 가격·할인·평점 지표'}
+
+
+def _market_tables(frame, kinds):
+    """(제목, 표) 목록. 해당 종류에서 모두 비어 있는 열은 뺍니다."""
+    if frame.empty or 'source' not in frame:
+        return []
+    sample = frame['metric'].isin(['sample_products', 'sample_reviews']) if 'metric' in frame else False
+    out = []
+    for kind in kinds:
+        part = frame.loc[sample] if kind == 'sample' else frame.loc[frame['source'].eq(kind) & ~sample]
+        part = part.dropna(axis=1, how='all').reset_index(drop=True)
+        if not part.empty:
+            out.append((f"{MARKET_TABLE_TITLES[kind]}", part))
+    return out
+
+
 def render_market(market, step):
     frame = pd.DataFrame(market.get('saved_rows') or [])
+    category = market['category']
     if step == 6:
         answer = market['market_summary']
-        if not frame.empty: frame = frame.loc[frame['metric'].isin(['sample_products','sample_reviews'])]
+        tables = _market_tables(frame, ['sample'])
         sources = ['musinsa']
     elif step == 11:
-        answer = market['review_summary'] + '\n6단계와 동일한 카테고리 표본을 재사용한 리뷰·판매 포인트 집계입니다.'
-        if not frame.empty: frame = frame.loc[frame['source'].ne('naver')]
+        answer = market['review_summary'] + '\n상품군 분석 때와 같은 카테고리 표본을 재사용한 리뷰·판매 포인트 집계입니다.'
+        tables = _market_tables(frame, ['musinsa', 'musinsa_expression', 'musinsa_metric', 'sample'])
         sources = ['musinsa']
     else: raise ValueError('지원 단계가 아닙니다.')
-    return {'final_answer':answer,'dataframe':frame,'data_sources':sources,'data_purpose':f"{market['category']} {step}단계 근거"}
+    result = {'final_answer':answer,'dataframe':tables[0][1] if tables else frame.iloc[0:0],
+              'data_sources':sources,'data_purpose':f"{category} 외부 시장 근거"}
+    if tables:
+        result['table_title'] = f"{category} {tables[0][0]}"
+        result['extra_tables'] = [{'title': f"{category} {title}", 'dataframe': table} for title, table in tables[1:]]
+    return result
 
 
 def product_summary(rows, category, run_id):

@@ -39,4 +39,6 @@ def get_duckdb_connection(read_only=True):
         print(f"[DuckDB 연결 오류] {repr(e)}")
         client = None
 
-    return client
+    # 조회 연결만 실행 SQL을 기록합니다(관리자 대시보드).
+    from common.sql_log import wrap as _log_sql_connection
+    return _log_sql_connection(client) if read_only else client

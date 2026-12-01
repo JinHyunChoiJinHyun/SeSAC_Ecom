@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 
-from agent_system.common_tools.execution_tools.output_tools import prepare_result_csv
+from agent_system.common_tools.execution_tools.output_tools import prepare_extra_csvs, prepare_result_csv
 from interfaces.slack.table_formatter import split_text_and_tables
 
 
@@ -641,7 +641,8 @@ def _structured_table_payload(result):
     frame = frame.head(MAX_TABLE_ROWS).copy()
     # 열 이름은 출력 포맷터의 라벨 매핑에 전달합니다.
     columns = [str(col) for col in frame.columns]
-    rows = [["" if pd.isna(value) else str(value) for value in row]
+    # 리스트 셀은 pd.isna가 배열을 반환해 ValueError가 나므로 스칼라일 때만 결측 검사
+    rows = [["" if (pd.api.types.is_scalar(value) and pd.isna(value)) else str(value) for value in row]
             for row in frame.itertuples(index=False, name=None)]
     if not columns or not rows:
         return None
@@ -1100,6 +1101,10 @@ def deliver_to_slack(
         file_paths.append(
             csv_path
         )
+
+    # 대표 표 외의 표(여러 Tool·여러 단계 결과)도 표마다 CSV로 첨부합니다.
+    if result.get("delivery_mode") != "chart_only":
+        file_paths.extend(prepare_extra_csvs(result))
 
 
     # =====================================================

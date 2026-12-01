@@ -55,6 +55,8 @@ FAILURE_TEXT = {
     "MailIntegrityError": "메일 문구 무결성 검사에 실패해 발송하지 않았습니다.",
     "ModelSettingsError": "LLM 모델 설정을 읽지 못해 요청을 처리하지 않았습니다.",
 }
+# 요청 하나에서 보여 줄 실행 SQL 최대 개수
+MAX_SQL_RUNS = 200
 # 종료 기록 없이 이 시간이 지나면 처리 중이 아니라 '종료 미확인'으로 봅니다.
 RUNNING_LIMIT = timedelta(minutes=30)
 ERROR_SIGNAL = re.compile(r"Traceback|\b(?:FileNotFoundError|ModuleNotFoundError|RuntimeError|ValueError|PermissionError)\b|\[(?:DuckDB 연결 오류|SQL 실행 오류)\]")
@@ -87,7 +89,7 @@ def empty_run(run_id: str, source: str = "log") -> dict:
             "delivery_status": "unknown", "analysis_status": "unknown",
             "outcome_recorded_at": None, "failure_notice_status": "unknown",
             "channel": "미기록", "answer": None, "llm_provider": None, "llm_model": None,
-            "stages": [], "decisions": [], "sql": "", "errors": [], "logs": [],
+            "stages": [], "decisions": [], "sql": "", "sql_runs": [], "errors": [], "logs": [],
             "files": [], "origin": source, "warnings": []}
 
 
@@ -227,6 +229,16 @@ def parse_logs(paths: list[Path], max_bytes: int = 4_000_000) -> tuple[list[dict
             if is_error:
                 run["errors"].append(message)
             previous = (run, stamp, level, is_error)
+            # 에이전트 도구가 DuckDB에서 실제 실행한 SQL (common/sql_log.py, 한 줄 JSON)
+            if raw_message.startswith("[실행 SQL] "):
+                try:
+                    item = json.loads(raw_message.removeprefix("[실행 SQL] "))
+                    if isinstance(item, dict) and isinstance(item.get("sql"), str) and len(run["sql_runs"]) < MAX_SQL_RUNS:
+                        run["sql_runs"].append({"time": stamp, "sql": item["sql"], "params": item.get("params"),
+                                                "ms": item.get("ms"), "error": str(item.get("error") or "")})
+                except ValueError:
+                    pass
+                continue
             if "[생성된 SQL]" in message:
                 run["_sql"] = True
                 continue
@@ -365,6 +377,7 @@ class Dashboard:
                         record["stages"] = old.get("stages") or record.get("stages", [])
                         record["decisions"] = old.get("decisions", [])
                         record["sql"] = old.get("sql") or record.get("sql", "")
+                        record["sql_runs"] = old.get("sql_runs") or record.get("sql_runs", [])
                         record["files"] = record.get("files") or old.get("files", [])
                         if old.get("answer") and not record.get("answer"):
                             record["answer"] = old["answer"]
@@ -410,7 +423,7 @@ class Dashboard:
         out["stages"] = run.get("stages", [])
         out["files"] = [ref for raw in run.get("files", []) if (ref := self.file_ref(raw))]
         if detail:
-            for key in ("answer", "sql", "decisions", "errors", "warnings", "logs"):
+            for key in ("answer", "sql", "sql_runs", "decisions", "errors", "warnings", "logs"):
                 out[key] = run.get(key)
             def clean(value):
                 """중첩된 목록과 사전의 문자열에도 인증정보 가림 처리를 적용합니다."""
