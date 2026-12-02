@@ -93,6 +93,8 @@ def check_approval_node(state) -> dict:
         return {}
 
     # ── 여기서 그래프가 멈춤 (Checkpointer에 저장). resume 값이 들어오면 아래로 진행
+    from .progress_status import emit_progress
+    emit_progress("🔐 총괄 에이전트 | 승인 요청 및 상태 확인 중...")
     answer = interrupt({"type": "approval", "title": request.get("title", ""), "question": approval_prompt(request)})
 
     answer = answer if isinstance(answer, dict) else {"kind": "approve", "text": str(answer)}

@@ -262,7 +262,10 @@ def invoke_workflow_tool(agent_name: str, action: str, /, *args, **kwargs):
     spec = get_agent(agent_name)
     if spec is None or not spec.enabled or not spec.workflow_only or action not in spec.tools:
         raise ValueError("실행할 수 없는 워크플로 Agent 또는 Tool입니다.")
-    return spec.load_runner()(action, *args, **kwargs)
+    runner = spec.load_runner()
+    from agent_system.orchestrator.tools.progress_status import emit_progress, agent_progress
+    emit_progress(agent_progress(agent_name))
+    return runner(action, *args, **kwargs)
 
 
 def get_agent(name: str) -> AgentSpec | None:

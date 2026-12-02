@@ -53,10 +53,13 @@ def build_category_result(request: str, output_dir: str | Path, top_n: int = 3, 
     if period_plan is None:
         from ..campaign_scope_r43 import CHANNEL_LABELS
         channel_label = CHANNEL_LABELS[scope['channel']]
+    from ..progress_status import emit_progress
+    emit_progress("🛍️ 상품 분석 | 상품군별 과거 구매 실적 비교 중...")
     sales = category_sales(**scope, period_plan=period_plan) if period_plan is not None else category_sales(**scope)
     before = {}
     if period_plan is not None and complete_scope(period_plan, 'before'):
         before = {r['category']: r['purchases'] for r in category_sales(**scope, period_plan=period_plan, scope='before')['rows']}
+    emit_progress("🔎 시장 분석 | 무신사 상품군 표본 및 랭킹 확인 중...")
     m = musinsa_sample.load()
     # 상품군 선정에는 소분류 키워드별 네이버 지수를 조회하지 않는다.
     rows = combine_rows(sales['rows'], m['products'], m['reviews'], set())
@@ -93,6 +96,7 @@ def build_category_result(request: str, output_dir: str | Path, top_n: int = 3, 
     if not rows or not candidates:
         raise ValueError('분석 대상 상품군/후보가 없어 결과를 생성할 수 없습니다.')
     # DB 월별 거래의 합계가 선정표와 일치할 때만 추이 그래프를 첨부한다.
+    emit_progress("📊 분석 결과 | 구매 추이 및 비교 근거 정리 중...")
     monthly = None
     weekly = None
     weekly_warning = None

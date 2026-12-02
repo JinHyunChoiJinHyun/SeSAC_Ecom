@@ -243,6 +243,8 @@ def _run_agent_step(step, run: dict, state) -> dict:
         campaign=state.get("campaign") or {},
     )
     try:
+        from .progress_status import emit_progress, agent_progress
+        emit_progress(agent_progress(spec.name))
         return normalize_agent_result(spec.name, spec.load_runner()(request))
     except Exception as exc:  # Agent 실패는 그 단계에서 멈추고 '워크플로 계속'으로 다시 시도
         # 모델 사용 불가는 이 단계를 '실패'로 저장하지 않고 요청 전체를 멈춥니다(모델을 바꾼 뒤 그대로 재시도).
@@ -302,6 +304,8 @@ def run_workflow_node(state) -> dict:
     if not workflow or not base.is_active(run):
         return {}
 
+    from .progress_status import emit_progress
+    emit_progress("🔀 총괄 에이전트 | 기획전 업무 단계 확인 중...")
     steps = workflow.steps()
     index = int(run.get("step_index", 0))
     # R40/R42.6: 연령 제한 모집단에서 검토까지 진행한다. 기존 R39 세션은 유지한다.
@@ -321,6 +325,7 @@ def run_workflow_node(state) -> dict:
                 answer = target39.proposal_notice(saved) if saved.get('proposal') else target39.scoring_notice(saved)
             else:
                 from . import campaign_target_r40 as target40
+                emit_progress("🎯 타깃 선정 | 고객 구매 가능성 예측 중...")
                 saved = target40.score_campaign(campaign, run, root=target39.ROOT)
                 run['campaign_target_r39'] = saved
                 answer = target39.proposal_notice(saved)
@@ -549,6 +554,7 @@ def run_workflow_node(state) -> dict:
             try:
                 from .category_planning.analysis_scope_r427 import run_scope
                 run_scope(run)
+                emit_progress("🛍️ 상품 분석 | 기간별 구매 실적 비교 중...")
                 result = build_period_product_result(run["review_category"], run["period_plan"], bool(run.get("subtype_flow")))
                 expected = next((r['hm_purchases'] for r in run.get('category_period_rows', [])
                                  if r['category'] == run['review_category']), None)
@@ -566,8 +572,10 @@ def run_workflow_node(state) -> dict:
                 selected_category = (run.get("review_category") if step.no == 6 else (campaign.get("values") or {}).get("category"))
                 saved = run.get("category_market") or {}
                 if step.no == 11 and saved.get("category") == selected_category and "saved_rows" in saved:
+                    emit_progress("🔎 시장 분석 | 저장된 시장 분석 근거 정리 중...")
                     result = render_market(saved, 11)
                 else:
+                    emit_progress("🔎 시장 분석 | 시장 트렌드와 경쟁 상품 분석 중...")
                     saved, result = market_view(build_category_market(selected_category), step.no)
                     if step.no == 11:
                         result["final_answer"] = "6단계 저장 집계가 없어 이번 단계에서 새로 조회했습니다.\n" + result["final_answer"].replace("6단계와 동일한 카테고리 표본을 재사용한 리뷰·판매 포인트 집계입니다.", "현재 배치의 카테고리 표본 집계입니다.")
@@ -623,6 +631,7 @@ def run_workflow_node(state) -> dict:
                     from agent_system.orchestrator.tools.category_planning.subtype_selection import review_options
                     from agent_system.orchestrator.tools.category_planning.subtype_selection import collect_musinsa_subtype_evidence
                     inventory = run.get("subtype_inventory") or {}
+                    emit_progress("🔎 시장 분석 | 세부 상품 유형별 시장 근거 확인 중...")
                     market_evidence = collect_musinsa_subtype_evidence(run["review_category"], inventory.keys(), **({"product_gender": run["campaign_scope"]["product_gender"]} if "campaign_scope" in run else {}))
                     run["musinsa_subtype_evidence"] = market_evidence
                     options = review_options(run["review_category"], (run.get("category_market") or {}).get("naver_metrics") or {}, inventory, market_evidence)
@@ -665,6 +674,7 @@ def run_workflow_node(state) -> dict:
                 elif run.get('request'):
                     from .audience_scope_r426 import require_scope
                     selection['audience'] = require_scope(run)
+                emit_progress("🛍️ 상품 분석 | 실제 상품 후보 및 구매 기록 조회 중...")
                 result = build_verified_step8(reviewed_category, **selection)
                 # CART_SIGNAL_PRODUCT_EVIDENCE_V1
                 from agent_system.orchestrator.tools.category_planning.product_evidence import enrich_verified_result
@@ -678,6 +688,7 @@ def run_workflow_node(state) -> dict:
         # 8단계가 실제 Tool 응답에 나온 H&M 상품 ID를 반환했는지 검증
         if step.no == 8 and stage.key == "s1_product_selection":
             from agent_system.orchestrator.tools.category_planning.candidate_gate import gate_result
+            emit_progress("🔍 검증 | 실제 상품 후보 근거 확인 중...")
             valid, candidate_ids = gate_result(result)
             if not valid:
                 run.update(status="blocked", blocked_reason="8단계: 검증된 실제 H&M 상품 후보 없음")

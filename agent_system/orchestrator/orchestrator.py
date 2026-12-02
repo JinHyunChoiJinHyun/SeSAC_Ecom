@@ -127,7 +127,7 @@ def _orchestrator_turn(state) -> dict:
 
     # CART_SIGNAL_PROGRESS_V1
     from agent_system.orchestrator.tools.progress_status import emit_progress
-    emit_progress("🧭 요청 분석 및 담당 Agent 선택 중...")
+    emit_progress("🧭 총괄 에이전트 | 요청 및 대화 맥락 확인 중...")
     print("[Orchestrator]")
 
     messages = list(state.get("messages") or [])
@@ -856,7 +856,7 @@ def _orchestrator_turn(state) -> dict:
             notice = '고객 타깃이 아직 확정되지 않았습니다. 먼저 타깃 분석과 선정을 마쳐 주세요. 보고서 초안은 생성하지 않습니다.'
             return {**common, 'turn_type':'chitchat', 'reply':notice, 'standalone_question':'', 'route':'',
                     'messages':trim+[AIMessage(content=notice,name='orchestrator')]}
-        emit_progress("📄 Word 보고서 초안 작성 중...")
+        emit_progress("📄 결과 정리 에이전트 | 분석 결과 정리 및 보고서 처리 중...")
         _agent_ran("reporting")
         made = report.handle_report_request(report_kind, [] if was_reset else state.get("analysis_log"),
                                             campaign, run)
@@ -972,6 +972,7 @@ def _orchestrator_turn(state) -> dict:
         print(f"[조건 검사] {dropped}")
     standalone = context.keep_previous_chart_type(standalone, question, last_analysis, is_followup)
     print(f"standalone_question = {standalone} / is_followup = {is_followup}")
+    emit_progress("🔀 총괄 에이전트 | 담당 에이전트 및 실행 경로 선택 중...")
     route = routing.route_request(
         standalone, is_followup=is_followup, last_route=last_analysis.get("route", ""),
         llm_config=state.get("llm_config"),

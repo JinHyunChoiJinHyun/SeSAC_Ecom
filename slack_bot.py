@@ -1092,7 +1092,6 @@ class SlackBridge:
         # 처리 시작 상태와 경과 시간 기록
         # =================================================
         started = time.perf_counter()
-        self._set_status(client, event, status_ts, "🧭 요청 분석 및 담당 Agent 선택 중...")
 
         # =================================================
         # Multi Agent 실행
@@ -1100,9 +1099,10 @@ class SlackBridge:
         try:
             # 대화 기억(멀티턴)을 위해 Slack 이벤트도 함께 넘깁니다.
             # CART_SIGNAL_PROGRESS_V1: 같은 작업 스레드에서 Agent 단계별 Slack 상태 갱신
-            from agent_system.orchestrator.tools.progress_status import progress_scope
+            from agent_system.orchestrator.tools.progress_status import progress_scope, emit_progress
             from agent_system.common_tools.decision_log import scope as _decision_scope, log_decision as _log_decision
             with progress_scope(lambda text: self._set_status(client, event, status_ts, text)), _decision_scope() as _decision:
+                emit_progress("🧭 총괄 에이전트 | 요청 및 대화 맥락 확인 중...")
                 result = self.runner(question, event)
                 if not _decision["logged"]:
                     # 어떤 분기에서도 판단 이유를 남기지 않은 요청: 결과 종류로만 기록합니다.
